@@ -8,6 +8,7 @@
 - **`audit_wikilinks.py` (memory-curate) works on Windows**, for the same reason, and passes memory bodies so that Git Bash does not rewrite path-like text in them. After each write it reads the memory back and stops if the text differs. Its suite now runs on Windows instead of skipping.
 - **`audit_wikilinks.py` keeps `supersedes::` links to deleted memories.** They are the record of what replaced what, which cairn lists as lineage since 0.8.3; `--apply` used to erase them. It also uses cairn's own link pattern now, and leaves inline code alone when the same link appears outside it.
 - **`.claude/bd-cue-hook.sh` also runs before Bash commands and file edits.** A memory whose body says it applies (`when-running::` or `when-editing::`, cairn 0.11.0) is put in front of the agent at that moment, in full up to 900 characters, once per session. It never blocks or approves. In a small live trial with the same memory in every store, an agent told to look memories up used the lesson in 0 of 10 runs with Haiku 5.5 and 4 of 4 with Sonnet 5.6; handed it by the hook, in 6 of 6 and 4 of 4. Silent with an older cairn.
+- **`tools/refresh-beads-exports.sh --cached` accepts the files `cairn merge` staged** (cairn 0.13.0). Such files are ahead of the store until the commit, so they cannot be compared with it; the check asks `cairn merge --staged` whether the index holds exactly what was joined. Anything else in a merge is compared as before. Older cairns answer no. The docs no longer say there is no merge of two clones' writes.
 
 ## v0.2.2 — 2026-11-09
 

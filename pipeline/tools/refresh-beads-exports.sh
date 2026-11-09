@@ -100,6 +100,15 @@ if [ -n "${1:-}" ] && { [ "$1" -eq 0 ] && [ "${2:-0}" -lt 7 ]; }; then
 fi
 set --
 
+# In the middle of a git merge or rebase, `cairn merge` (cairn 0.13.0) stages the joined files of two
+# clones, and the store follows only once the commit exists: until then they differ on purpose.
+# cairn checked every line of both histories before it staged them, and answers here whether the
+# index still holds exactly those files. An older cairn has no such question (exit 2): go on.
+if [ "$mode" = cached ] && cairn merge --staged >/dev/null 2>&1; then
+  echo "beads-exports: the staged exports are what cairn merge joined; run cairn sync after the commit." >&2
+  exit 0
+fi
+
 tmp=$(mktemp -d) || could_not "cannot create a temporary directory"
 staging=
 trap 'rm -rf "$tmp"; [ -n "$staging" ] && rm -f "$staging"' EXIT
@@ -201,7 +210,7 @@ PAIRS="issues:$ISSUES memories:$MEMORIES"
       if [ "$sync_state" = behind ]; then
         echo "  Bring the store up to them first: cairn sync (then run this again). Writing them from this store would undo the other clone's work." >&2
       else
-        echo "  Two clones wrote. \`cairn sync\` shows where the histories part; there is no merge. Nothing was written." >&2
+        echo "  Two clones wrote. \`cairn sync\` shows where the histories part; during the git merge or rebase that met them, \`cairn merge\` (cairn 0.13.0) joins their files. Nothing was written." >&2
       fi
       exit 1 ;;
   esac
@@ -223,7 +232,7 @@ PAIRS="issues:$ISSUES memories:$MEMORIES"
     # history (2026-11-08).
     if [ "$(wc -c < "$tmp/events.new" | tr -d ' ')" -lt "$n" ] || ! head -c "$n" "$tmp/events.new" | cmp -s "$tmp/events.$ref" -; then
       echo "beads-exports: $X/events.jsonl would drop history $ref has ($(rows "$tmp/events.$ref") events there, $(rows "$tmp/events.new") here, not an append)." >&2
-      echo "  A commit must extend the history git has, never rewrite it. If another clone's work came in, run cairn sync; if two clones wrote, there is no merge. Nothing was written." >&2
+      echo "  A commit must extend the history git has, never rewrite it. If another clone's work came in, run cairn sync; if two clones wrote, run cairn merge during the git merge or rebase (cairn 0.13.0). Nothing was written." >&2
       exit 1
     fi
   done

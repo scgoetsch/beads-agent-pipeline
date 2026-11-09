@@ -45,6 +45,7 @@ case "$*" in
                                if [ -f "$BD_STUB_DIR/events" ]; then cp -f "$BD_STUB_DIR/events" "${@: -1}"
                                else : > "${@: -1}"; fi; exit 0 ;;
   "sync --status")             cat "$BD_STUB_DIR/sync" 2>/dev/null || echo "equal: in step"; exit 0 ;;
+  "merge --staged")            exit "$(cat "$BD_STUB_DIR/staged" 2>/dev/null || echo 2)" ;;   # 2: older cairn
   "--version")                 cat "$BD_STUB_DIR/version" 2>/dev/null || echo "cairn 0.7.0"; exit 0 ;;
   *) echo "stub cairn: unexpected arguments: $*" >&2; exit 64 ;;
 esac
@@ -280,7 +281,7 @@ chk "  nothing was written"                        "$(cat "$R/.cairn/events.json
 chk "  --cached refuses too -> 1"                  "$(run --cached)" 1
 printf 'diverged: the histories part at event 2\n' > "$BD_STUB_DIR/sync"
 chk "store diverged: run -> 1"                     "$(run)" 1
-chk "  it says there is no merge"                  "$(said 'there is no merge')" 1
+chk "  it names cairn merge"                       "$(said 'cairn merge')" 1
 rm -f "$BD_STUB_DIR/sync"
 cairn_says "$E1"
 chk "an export without HEAD's last event -> 1"     "$(run)" 1
@@ -311,6 +312,19 @@ chk "  it names the file left behind"              "$(said 'in .beads/: issues.j
 chk "  --cached refuses too"                       "$(run --cached)" 1
 rm -f "$R/.beads/issues.jsonl"
 chk "removed: run -> 0"                            "$(run)" 0
+echo "### files cairn merge staged (cairn 0.13.0): ahead of the store until the commit"
+cairn_rows "$I1"; rm -f "$BD_STUB_DIR/events"; printf 'behind: 1 events in the files the store does not have\n' > "$BD_STUB_DIR/sync"
+git -C "$R" add .cairn
+chk "an older cairn cannot say: --cached -> 1"     "$(run --cached)" 1
+echo 1 > "$BD_STUB_DIR/staged"
+chk "not what cairn merge staged: --cached -> 1"   "$(run --cached)" 1
+echo 0 > "$BD_STUB_DIR/staged"
+chk "what cairn merge staged: --cached -> 0"       "$(run --cached)" 0
+chk "  it says to sync after the commit"           "$(said 'cairn sync after the commit')" 1
+chk "  --check still compares -> 1"                "$(run --check)" 1
+chk "  and nothing is written over them -> 1"      "$(run)" 1
+rm -f "$BD_STUB_DIR/staged" "$BD_STUB_DIR/sync"
+
 echo
 printf 'RESULT: %d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

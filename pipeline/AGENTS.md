@@ -92,7 +92,8 @@ comparison did not happen and the commit goes through — that is "not compared"
 the four files. `cairn sync` brings a store up to the exports a pull brought in (a fresh clone
 builds its store with it); the session-start hook and the post-merge / post-checkout hooks run it.
 While a store is behind the exports, or both clones wrote (diverged), every cairn write is refused
-and the export refresh refuses to write, naming the fix; there is no merge of two clones' writes.
+and the export refresh refuses to write, naming the fix; `cairn merge`, run during the git merge or rebase that met them, joins two clones' writes and
+refuses the whole merge, naming them, when both changed the same thing (cairn 0.13.0; `cairn sync` after the commit).
 A **second working tree** on the same machine shares this store: make it with
 `tools/new-worktree.sh <dir> [branch]`, which writes the untracked `.cairn/redirect` before the
 checkout (a plain `git worktree add` gets a store of its own from the post-checkout sync).

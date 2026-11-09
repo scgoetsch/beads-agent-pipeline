@@ -51,7 +51,8 @@ Practice, in descending order of value:
 If two sessions may edit the same key, say so in the memory body rather than assuming the other
 session will read your mind. **More than one clone** (another machine) is a different case: each
 has its own store, git carries the four exports, and `cairn sync` refuses a store whose history
-has diverged from them — there is no merge of two clones' writes, so decide which machine writes.
+has diverged from them; `cairn merge` (cairn 0.13.0; `cairn sync` after the commit), run during the git merge or rebase, joins
+the two clones' writes unless both changed the same thing, which it names and refuses.
 
 ## Two decay patterns to look for specifically
 

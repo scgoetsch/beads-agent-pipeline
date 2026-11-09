@@ -158,7 +158,7 @@ git-ignored), refreshed from cairn. The pre-commit runs it with `--cached` and r
 whose staged exports differ from the store, or whose history is not an append to HEAD's; a cairn
 that cannot run is "not compared", said on stderr, and the commit goes through. It refuses to
 write over the files from a store that is behind them or has diverged (another clone's work came
-in: `cairn sync` first; two clones wrote: there is no merge). The pre-commit also runs `cairn
+in: `cairn sync` first; two clones wrote: `cairn merge` during the git merge or rebase, cairn 0.13.0). The pre-commit also runs `cairn
 check`, and `post-merge` / `post-checkout` run `cairn sync`.
 
 **`tools/new-worktree.sh`** — a second working tree that shares this checkout's store through an
