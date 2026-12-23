@@ -457,7 +457,8 @@ Claim the issue this work belongs to:
 session is refused by name ("already claimed by ..."). Take it over first -- the assignee
 change is logged -- then claim:
 
-  cairn update <id> --assignee="\$BEADS_ACTOR" && cairn update <id> --claim
+  cairn update <id> --assignee="\$BEADS_ACTOR" --force && cairn update <id> --claim
+  (cairn before 0.10.0 has no --force on update: leave it out there)
 
 Then re-run your command.
 

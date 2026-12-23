@@ -63,7 +63,8 @@ cairn check --stale        # memories naming an issue closed or a file deleted s
   `created_by`, claim assignees, comment authors and every event of the history (notes carry no
   author). `--claim` is compare-and-swap on the assignee: an issue still claimed by an earlier
   session is refused by name. Take it over first — the change is logged — then claim:
-  `cairn update <id> --assignee="$BEADS_ACTOR" && cairn update <id> --claim`. A payload line
+  `cairn update <id> --assignee="$BEADS_ACTOR" --force && cairn update <id> --claim` (no `--force`
+  before cairn 0.10.0), and only when that session is over. A payload line
   reading `BEADS_ACTOR NOT exported` means this session's writes carry the bare name;
   `BD_PRIME_SESSION_ACTOR=0` opts out on purpose.
 

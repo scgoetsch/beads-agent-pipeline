@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.2.3 — unreleased
+
+- **cairn 0.10.0**, which follows bd 1.4: taking over another session's live claim now needs `--force`. The pre-run hook's message and the AGENTS.md template say so. The minimum stays 0.7.0; before 0.10.0 `update` has no `--force`, so leave it out there.
+- **CI and the container** are pinned to the same cairn commit again (`6bafb92`); the container had stayed on v0.7.0.
+
 ## v0.2.2 — 2026-11-09
 
 - **New hook, `.claude/bd-cue-hook.sh`:**

@@ -23,7 +23,7 @@ existed to prevent. If you tighten it, tighten the structure test.
 
 ## Every `--<field>` is a SET, not an append
 
-`cairn update <id> --notes "..."` REPLACES the notes. `cairn remember --key X` REPLACES the body
+`cairn update <id> --notes "..."` REPLACES the notes (refused over existing ones without `--force` since cairn 0.10.0). `cairn remember --key X` REPLACES the body
 (the old one stays readable in `cairn history --memory X`). Use `cairn note <id>` to add to a
 running record, and `cairn recall <key>` immediately before any `cairn remember` you intend as an
 edit. With more than one session running the same rule becomes a
