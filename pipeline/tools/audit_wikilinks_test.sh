@@ -8,19 +8,11 @@
 # a suite that tries to make it do the wrong thing; this one did not have one.
 #
 # Hermetic: a throwaway git repo whose .cairn/config.json names the prefix, and a stub `cairn` on
-# PATH that answers `memories --json` and records `remember`.
+# PATH that answers `memories --json` and records `remember`. The last case runs the real cairn,
+# where there is one, for the bodies a Windows shell would rewrite on the way.
 set -uo pipefail
 SCRIPT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)/.claude/skills/memory-curate/audit_wikilinks.py
 [ -f "$SCRIPT" ] || { echo "missing: $SCRIPT" >&2; exit 2; }
-
-# The stub below is a shell script. A native Windows Python (the hosted-toolcache one under Git
-# Bash, sys.platform == win32) spawns `cairn` through CreateProcess, which runs no shell script;
-# the real cairn is what users have, so the script works there, but this suite's fixture cannot.
-# Say so and skip, as the Pi suite does, rather than fail every case.
-if [ "$(python3 -c 'import sys; print(sys.platform)' 2>/dev/null | tr -d '\r')" = win32 ]; then
-  echo "SKIP audit_wikilinks_test.sh: a native Windows Python cannot run this suite's shell stub for cairn (CreateProcess runs no shell script) — run it under WSL"
-  exit 0
-fi
 
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 pass=0; fail=0
@@ -32,8 +24,11 @@ cat > "$T/bin/cairn" <<STUB
 #!/usr/bin/env bash
 case "\$1 \$2" in
   "memories --json")
-    printf '%s\n' '{"schema_version":1,"alpha":"see [[AB-1a2b]] and [[gone-key]] and [[beta]]","beta":"plain"}' ;;
-  "remember --key") printf '%s\n' "\$4" >> "$T/remembered"; ;;
+    alpha='see [[AB-1a2b]] and [[gone-key]] and [[beta]]'
+    [ -e "$T/stored" ] && alpha=\$(cat "$T/stored")
+    printf '{"schema_version":1,"alpha":"%s","beta":"plain"}\n' "\$alpha" ;;
+  "remember --key") printf '%s\n' "\$5" >> "$T/remembered"
+    printf '%s' "\${STUB_MANGLE:-}\$5" > "$T/stored" ;;
   *) exit 0 ;;
 esac
 STUB
@@ -74,6 +69,40 @@ chk "apply exits 0"                            "$rc" 0
 chk "one memory rewritten"                     "$(wc -l < "$T/remembered" | tr -d ' ')" 1
 chk "the rewrite keeps the issue link and prunes the dead one" \
     "$(grep -c '\[\[AB-1a2b\]\].*gone-key (memory pruned)' "$T/remembered")" 1
+
+echo "### a store that keeps something else than was sent: stop, and say so"
+rm -f "$T/stored"
+out=$(STUB_MANGLE=x run --apply); rc=$?
+chk "exits 1"                                  "$rc" 1
+chk "  names the memory and where the old body is" "$(grep -c 'FAILED alpha: .*cairn history --memory alpha' <<<"$out")" 1
+
+echo "### the real cairn: bodies reach the store as written"
+if command -v cairn >/dev/null 2>&1; then
+  export BEADS_ACTOR=tester
+  Q=$T/real; mkdir -p "$Q"; git -C "$Q" init -q; (cd "$Q" && cairn init -p proj >/dev/null 2>&1)
+  # seeded from Python through the exported environment, not as shell arguments
+  cat > "$T/bodies.py" <<'PY'
+import json, sys
+B = {"a-path": "/usr/bin/foo runs it; [[gone]]", "b-assign": "key=/usr/bin/foo [[gone]]",
+     "c-quotes": '"/etc/p" and \\"z\\" C:\\d\\ [[gone]]', "d-lines": "é — *\n/usr/lib [[gone]]\n"}
+if sys.argv[1] == "seed":
+    rows = [{"_type": "memory", "key": k, "value": v} for k, v in B.items()]
+    open(sys.argv[2], "w", encoding="utf-8", newline="\n").write(
+        "".join(json.dumps(r) + "\n" for r in rows))
+else:
+    got = json.load(open(sys.argv[2], encoding="utf-8"))
+    print(sum(got.get(k) == v.replace("[[gone]]", "gone (memory pruned)") for k, v in B.items()))
+PY
+  python3 "$T/bodies.py" seed "$T/seed.jsonl"
+  rm -rf "$Q/.cairn"; (cd "$Q" && cairn init -p proj --from "$T/seed.jsonl" >/dev/null 2>"$T/err")
+  (cd "$Q" && python3 "$SCRIPT" --apply) >"$T/out" 2>>"$T/err"; rc=$?
+  chk "apply exits 0"                          "$rc" 0
+  (cd "$Q" && cairn memories --json) > "$T/got.json"
+  chk "all 4 bodies are exactly as planned"    "$(python3 "$T/bodies.py" check "$T/got.json" | tr -d '\r')" 4
+  [ "$rc" -eq 0 ] || cat "$T/err" "$T/out" >&2
+else
+  echo "  SKIP  no cairn on PATH"
+fi
 
 echo
 printf 'RESULT: %d passed, %d failed\n' "$pass" "$fail"

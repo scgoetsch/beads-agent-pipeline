@@ -8,9 +8,43 @@ Issue refs ([[ab-1234]]) are a valid cross-namespace pointer and are left alone.
 comes from the store itself (.cairn/config.json: `prefix` and `issue_prefixes`); this script refuses
 to run without it.
 """
-import json, re, subprocess, sys
+import json, os, re, subprocess, sys
 
 APPLY = '--apply' in sys.argv
+sys.stdout.reconfigure(encoding='utf-8')
+
+
+def windows_bash():
+    """Git Bash's bash on PATH. The ones in System32 and WindowsApps are WSL's launcher."""
+    for d in os.environ.get('PATH', '').split(os.pathsep):
+        exe = os.path.join(d, 'bash.exe')
+        if os.path.isfile(exe) and not re.search(r'[\\/](system32|windowsapps)([\\/]|$)', d, re.I):
+            return exe
+    sys.exit('audit_wikilinks: no Git Bash on PATH to run cairn with. Run this from Git Bash.')
+
+
+def cairn(script, **values):
+    """Run a cairn command line whose variable parts are "$NAME", passed in the environment.
+
+    A native Windows Python starts only .exe files, so there `cairn`, a script, needs Git Bash;
+    and MSYS then rewrites any argument that looks like a path (measured: a body starting
+    `/usr/bin/foo` was stored as `C:/Program Files/Git/usr/bin/foo`). MSYS2_ARG_CONV_EXCL
+    exempts arguments by prefix; exempting all of them would break the `cairn` wrapper itself."""
+    env = {**os.environ, **values}
+    if os.name == 'nt':
+        heads = [re.split(r'[;\n]', v)[0][:40] for v in values.values()]
+        env['MSYS2_ARG_CONV_EXCL'] = ';'.join(h for h in heads if h)
+    return subprocess.run([windows_bash() if os.name == 'nt' else 'bash', '-c',
+                           'exec cairn ' + script], env=env, capture_output=True, encoding='utf-8')
+
+
+def memories():
+    r = cairn('memories --json')
+    if r.returncode != 0:
+        sys.exit(f'audit_wikilinks: cairn memories failed: {r.stderr[:300]}')
+    found = json.loads(r.stdout)
+    found.pop('schema_version', None)
+    return found
 
 
 def issue_prefixes():
@@ -23,7 +57,7 @@ def issue_prefixes():
     top = subprocess.run(['git', 'rev-parse', '--show-toplevel'], capture_output=True, text=True)
     path = (top.stdout.strip() or '.') + '/.cairn/config.json'
     try:
-        cfg = json.load(open(path))
+        cfg = json.load(open(path, encoding='utf-8'))
     except (OSError, ValueError) as exc:
         sys.exit(f"audit_wikilinks: cannot read this store's issue prefix from {path} ({exc}). "
                  "Refusing to guess -- a wrong prefix would de-link every [[issue]] reference. "
@@ -49,9 +83,7 @@ ISSUE_PREFIXES = issue_prefixes()
 #       ('successor-key', 'states the same threshold, with the measurement that settled it'),
 REPOINT = {}
 
-d = json.loads(subprocess.run(['cairn', 'memories', '--json'],
-                              capture_output=True, text=True).stdout)
-d.pop('schema_version', None)
+d = memories()
 keys = set(d)
 
 edits = {}   # key -> (new_body, [notes])
@@ -88,9 +120,12 @@ if not APPLY:
     sys.exit(0)
 
 for k, (body, _) in sorted(edits.items()):
-    r = subprocess.run(['cairn', 'remember', '--key', k, body],
-                       capture_output=True, text=True)
+    r = cairn('remember --key "$AW_KEY" -- "$AW_BODY"', AW_KEY=k, AW_BODY=body)
     if r.returncode != 0:
         print(f'FAILED {k}: {r.stderr[:200]}')
+        sys.exit(1)
+    if memories().get(k) != body:
+        print(f'FAILED {k}: stored text differs from what was sent. Stopped; the old body is in '
+              f'`cairn history --memory {k}`')
         sys.exit(1)
 print(f'\napplied to {len(edits)} memories')
