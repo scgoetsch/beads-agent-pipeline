@@ -4,6 +4,7 @@
 
 - **cairn 0.10.0**, which follows bd 1.4: taking over another session's live claim now needs `--force`. The pre-run hook's message and the AGENTS.md template say so. The minimum stays 0.7.0; before 0.10.0 `update` has no `--force`, so leave it out there.
 - **CI and the container** are pinned to the same cairn commit again (`6bafb92`); the container had stayed on v0.7.0.
+- **`.claude/bd-cue-hook.sh` works on Windows.** It had printed nothing there since v0.2.2: a native Windows Python starts only `.exe` files, so every `cairn` call failed, silently by design. It now goes through Git Bash by full path, and prints UTF-8 with bare LF. Its test strips the CR a native Python or jq adds.
 
 ## v0.2.2 — 2026-11-09
 

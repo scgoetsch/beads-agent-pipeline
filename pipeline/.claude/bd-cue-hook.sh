@@ -32,12 +32,23 @@ export BD_CUE_INPUT
 GITDIR=$(git rev-parse --absolute-git-dir 2>/dev/null) || GITDIR=""
 export BD_CUE_STATE="${BD_SESSION_CLAIMS_DIR:-${GITDIR:+$GITDIR/bd-session-claims}}"
 : "${BD_CUE_STATE:=${TMPDIR:-/tmp}/bd-session-claims-$(id -u)}"
+# A native Windows Python starts only .exe files, never the `cairn` script: it goes through this
+# bash, by full path (a bare "bash" there is System32's, WSL's launcher).
+BD_CUE_BASH=""
+if command -v cygpath >/dev/null 2>&1; then BD_CUE_BASH=$(cygpath -w "${BASH%.exe}.exe"); fi
+export BD_CUE_BASH
 exec python3 - <<'PY'
 import json, os, re, subprocess, sys
 
+# UTF-8 and bare LF whatever the platform's defaults (Windows: the ANSI code page, CR LF).
+sys.stdout.reconfigure(encoding="utf-8", newline="\n")
+BASH = os.environ.get("BD_CUE_BASH") if os.name == "nt" else ""
+CAIRN = [BASH, "-c", 'exec cairn "$@"', "cairn"] if BASH else ["cairn"]
+
 def cairn(*args):
     try:
-        p = subprocess.run(["cairn", *args], capture_output=True, text=True, timeout=20)
+        p = subprocess.run([*CAIRN, *args], capture_output=True, encoding="utf-8",
+                           errors="replace", timeout=20)
     except (OSError, subprocess.SubprocessError):
         return None
     return p.stdout if p.returncode == 0 else None

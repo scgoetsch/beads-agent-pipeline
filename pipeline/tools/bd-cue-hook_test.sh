@@ -15,6 +15,9 @@ pass=0; fail=0
 chk() { if [ "$2" = "$3" ]; then printf '  PASS  %s\n' "$1"; pass=$((pass+1));
         else printf '  FAIL  %s (got %s, want %s)\n' "$1" "$2" "$3"; fail=$((fail+1)); fi; }
 
+# Native Windows Pythons and jqs end lines with CR LF, into a pipe too: drop the CR on reading.
+jqr() { jq -r "$@" | tr -d '\r'; }
+
 mkdir -p "$T/ws/.claude" "$T/claims"
 cp -f "$HOOK" "$T/ws/.claude/bd-cue-hook.sh"
 export BD_SESSION_CLAIMS_DIR="$T/claims" BEADS_ACTOR="tester/claude/t"
@@ -35,7 +38,7 @@ if ! command -v cairn >/dev/null 2>&1 || ! cairn search --help >/dev/null 2>&1 |
 fi
 
 ( cd "$T/ws" && git init -q . && cairn init -p proj >/dev/null 2>&1 ) || { echo "cannot make a scratch store" >&2; exit 2; }
-mk() { (cd "$T/ws" && cairn create "$1" -d "$2" --silent 2>/dev/null); }
+mk() { (cd "$T/ws" && cairn create "$1" -d "$2" --silent 2>/dev/null) | tr -d '\r'; }
 A=$(mk "Nightly consolidation loop throws on most ticks" "the consolidation loop pre-flight gate fails")
 B=$(mk "Consolidation fails again: invalid relationship types" "model emits invalid relationship types in consolidation")
 C=$(mk "Landing page copy" "rewrite the hero text")
@@ -69,9 +72,9 @@ chk "an id-shaped word that is no issue: nothing" "$(prompt 'see proj-zzzz9 and 
 
 echo "### a claim (PostToolUse) cues as additionalContext"
 out=$(claimed "cairn update $A --claim" "✓ Updated issue: $A")
-chk "JSON for the host"                       "$(jq -r '.hookSpecificOutput.hookEventName' <<<"$out" 2>/dev/null)" PostToolUse
-chk "names the claimed issue"                 "$(jq -r '.hookSpecificOutput.additionalContext' <<<"$out" | grep -c "^Related to $A ")" 1
-chk "ready --claim: the id from the output"   "$(claimed 'cairn ready --claim' "✓ Updated issue: $B" s5 | jq -r '.hookSpecificOutput.additionalContext' | grep -c "^Related to $B ")" 1
+chk "JSON for the host"                       "$(jqr '.hookSpecificOutput.hookEventName' <<<"$out" 2>/dev/null)" PostToolUse
+chk "names the claimed issue"                 "$(jqr '.hookSpecificOutput.additionalContext' <<<"$out" | grep -c "^Related to $A ")" 1
+chk "ready --claim: the id from the output"   "$(claimed 'cairn ready --claim' "✓ Updated issue: $B" s5 | jqr '.hookSpecificOutput.additionalContext' | grep -c "^Related to $B ")" 1
 chk "a command that claims nothing: silent"   "$(claimed "cairn show $A" "" s6 | wc -l | tr -d ' ')" 0
 
 echo "### off switch and a store without matches"
