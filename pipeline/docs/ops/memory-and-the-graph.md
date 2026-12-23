@@ -89,4 +89,5 @@ written under it carry over unchanged, and the pipeline no longer ships its pre-
 `.claude/skills/memory-curate/audit_wikilinks.py` repairs dangling links in bulk. Its
 repoint table ships empty on purpose: you fill it in per repair, and only for successors you have
 verified carry the same claim. A link that points somewhere plausible but wrong is worse than one
-that is visibly broken, because nothing will flag it again.
+that is visibly broken, because nothing will flag it again. It leaves
+`supersedes::` links to deleted memories alone: they are lineage, not damage.

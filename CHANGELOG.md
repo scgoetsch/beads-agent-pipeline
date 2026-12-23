@@ -6,6 +6,7 @@
 - **CI and the container** are pinned to the same cairn commit again (`6bafb92`); the container had stayed on v0.7.0.
 - **`.claude/bd-cue-hook.sh` works on Windows.** It had printed nothing there since v0.2.2: a native Windows Python starts only `.exe` files, so every `cairn` call failed, silently by design. It now goes through Git Bash by full path, and prints UTF-8 with bare LF. Its test strips the CR a native Python or jq adds.
 - **`audit_wikilinks.py` (memory-curate) works on Windows**, for the same reason, and passes memory bodies so that Git Bash does not rewrite path-like text in them. After each write it reads the memory back and stops if the text differs. Its suite now runs on Windows instead of skipping.
+- **`audit_wikilinks.py` keeps `supersedes::` links to deleted memories.** They are the record of what replaced what, which cairn lists as lineage since 0.8.3; `--apply` used to erase them. It also uses cairn's own link pattern now, and leaves inline code alone when the same link appears outside it.
 
 ## v0.2.2 — 2026-11-09
 

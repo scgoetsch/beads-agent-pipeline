@@ -4,6 +4,9 @@
 REPOINT: only where a successor memory demonstrably carries the same claim.
 DE-LINK: everywhere else -- `[[x]]` -> `x (memory pruned)`, preserving the
          historical name while removing the false navigation promise.
+KEEP:    `supersedes::[[x]]`. A replaced memory is deleted, so its successor's link to it is
+         meant to have no target: it is the record of what replaced what, and `cairn check`
+         lists it as lineage. A mistyped one is a `cairn check` error, for a person to fix.
 Issue refs ([[ab-1234]]) are a valid cross-namespace pointer and are left alone. The prefix
 comes from the store itself (.cairn/config.json: `prefix` and `issue_prefixes`); this script refuses
 to run without it.
@@ -69,6 +72,8 @@ def issue_prefixes():
 
 
 ISSUE_PREFIXES = issue_prefixes()
+# cairn's own link grammar (cairn/links.py EDGE_RE): what it does not match is not a link.
+LINK = re.compile(r'(?:([a-z][a-z-]*)::)?\[\[([A-Za-z0-9][A-Za-z0-9._-]*)\]\]')
 
 # successor verified to carry the cited claim -> (target, evidence)
 #
@@ -86,29 +91,46 @@ REPOINT = {}
 d = memories()
 keys = set(d)
 
-edits = {}   # key -> (new_body, [notes])
-for k, v in d.items():
-    new, notes = v, []
-    # link syntax written as inline code (`[[key]]`) is documentation, not a link
-    scanned = re.sub(r'`[^`]*`', '', v)
-    for link in sorted(set(re.findall(r'\[\[([^\]]+)\]\]', scanned))):
+
+def repair(key, body):
+    """(new body, notes, supersedes:: links kept)."""
+    notes, kept = [], []
+
+    def one(m):
+        written, link = m.group(1), m.group(2)
+        rel = f'{written}::' if written else ''
         if link in keys or link.lower().startswith(ISSUE_PREFIXES):
-            continue
+            return m.group(0)
         if len(link) <= 2 or link == 'key':      # cairn's escapes for writing about the notation
-            continue                             # (cairn/links.py PROSE_TARGETS): not links
+            return m.group(0)                    # (cairn/links.py PROSE_TARGETS): not links
         if link in ('wikilink', 'wikilinks'):                     # prose, not a link
-            new = new.replace(f'[[{link}]]', f'`{link}`')
             notes.append(f'prose  {link} -> backticks')
-        elif link in REPOINT and REPOINT[link][0] != k:           # never self-link
-            tgt = REPOINT[link][0]
-            new = new.replace(f'[[{link}]]', f'[[{tgt}]]')
-            notes.append(f'REPOINT {link} -> {tgt}')
-        else:
-            new = new.replace(f'[[{link}]]', f'{link} (memory pruned)')
-            notes.append(f'delink {link}' + (' [self-ref]' if link in REPOINT else ''))
+            return f'{rel}`{link}`'
+        if link in REPOINT and REPOINT[link][0] != key:           # never self-link
+            notes.append(f'REPOINT {link} -> {REPOINT[link][0]}')
+            return f'{rel}[[{REPOINT[link][0]}]]'
+        if written == 'supersedes':
+            kept.append(link)
+            return m.group(0)
+        notes.append(f'delink {link}' + (' [self-ref]' if link in REPOINT else ''))
+        return f'{rel}{link} (memory pruned)'
+
+    # link syntax written as inline code (`[[key]]`) is documentation, not a link: left as it is
+    parts = re.split(r'(`[^`]*`)', body)
+    new = ''.join(part if i % 2 else LINK.sub(one, part) for i, part in enumerate(parts))
+    return new, sorted(set(notes)), kept
+
+
+edits = {}   # key -> (new_body, [notes])
+n_kept = 0
+for k, v in d.items():
+    new, notes, kept = repair(k, v)
+    n_kept += len(kept)
     if new != v:
         edits[k] = (new, notes)
 
+if n_kept:
+    print(f'{n_kept} supersedes:: link(s) to deleted memories kept as lineage')
 print(f'{len(edits)} memories to edit\n')
 for k, (_, notes) in sorted(edits.items()):
     print(f'{k}')

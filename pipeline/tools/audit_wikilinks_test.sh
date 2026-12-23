@@ -70,6 +70,20 @@ chk "one memory rewritten"                     "$(wc -l < "$T/remembered" | tr -
 chk "the rewrite keeps the issue link and prunes the dead one" \
     "$(grep -c '\[\[AB-1a2b\]\].*gone-key (memory pruned)' "$T/remembered")" 1
 
+echo "### lineage: a supersedes:: link to a deleted memory is a record, not a dangling link"
+printf '%s' 'new. supersedes::[[old-key]] refines::[[gone-key]] and `[[gone-key]]` and [[old-key]] [[x (memory pruned)]]' > "$T/stored"
+rm -f "$T/remembered"
+out=$(run --apply)
+chk "says how many it kept"                    "$(grep -c '^1 supersedes:: link(s) .*kept' <<<"$out")" 1
+chk "kept; other links to missing keys pruned; inline code and non-links as they were" "$(cat "$T/remembered")" \
+    'new. supersedes::[[old-key]] refines::gone-key (memory pruned) and `[[gone-key]]` and old-key (memory pruned) [[x (memory pruned)]]'
+rm -f "$T/remembered"
+out=$(run --apply)
+chk "a second run changes nothing"             "$(grep -c '^0 memories to edit' <<<"$out")/$([ -e "$T/remembered" ] && echo written || echo no)" "1/no"
+printf '%s' 'supersedes::[[old-key]]' > "$T/stored"
+sed "s/^REPOINT = {}/REPOINT = {'old-key': ('beta', 'test')}/" "$SCRIPT" > "$T/mapped.py"
+chk "an explicit REPOINT entry still applies"  "$(SCRIPT=$T/mapped.py run | grep -c 'REPOINT old-key -> beta')" 1
+
 echo "### a store that keeps something else than was sent: stop, and say so"
 rm -f "$T/stored"
 out=$(STUB_MANGLE=x run --apply); rc=$?
