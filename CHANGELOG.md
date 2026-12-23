@@ -3,10 +3,11 @@
 ## v0.2.3 — unreleased
 
 - **cairn 0.10.0**, which follows bd 1.4: taking over another session's live claim now needs `--force`. The pre-run hook's message and the AGENTS.md template say so. The minimum stays 0.7.0; before 0.10.0 `update` has no `--force`, so leave it out there.
-- **CI and the container** are pinned to the same cairn commit again (`6bafb92`); the container had stayed on v0.7.0.
+- **CI and the container** are pinned to the same cairn commit again (now `af534ea`, 0.11.0); the container had stayed on v0.7.0.
 - **`.claude/bd-cue-hook.sh` works on Windows.** It had printed nothing there since v0.2.2: a native Windows Python starts only `.exe` files, so every `cairn` call failed, silently by design. It now goes through Git Bash by full path, and prints UTF-8 with bare LF. Its test strips the CR a native Python or jq adds.
 - **`audit_wikilinks.py` (memory-curate) works on Windows**, for the same reason, and passes memory bodies so that Git Bash does not rewrite path-like text in them. After each write it reads the memory back and stops if the text differs. Its suite now runs on Windows instead of skipping.
 - **`audit_wikilinks.py` keeps `supersedes::` links to deleted memories.** They are the record of what replaced what, which cairn lists as lineage since 0.8.3; `--apply` used to erase them. It also uses cairn's own link pattern now, and leaves inline code alone when the same link appears outside it.
+- **`.claude/bd-cue-hook.sh` also runs before Bash commands and file edits.** A memory whose body says it applies (`when-running::` or `when-editing::`, cairn 0.11.0) is put in front of the agent at that moment, in full up to 900 characters, once per session. It never blocks or approves. In a small live trial with the same memory in every store, an agent told to look memories up used the lesson in 0 of 10 runs with Haiku 5.5 and 4 of 4 with Sonnet 5.6; handed it by the hook, in 6 of 6 and 4 of 4. Silent with an older cairn.
 
 ## v0.2.2 — 2026-11-09
 

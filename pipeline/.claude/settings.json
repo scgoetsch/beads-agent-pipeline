@@ -31,6 +31,15 @@
           }
         ],
         "matcher": "Bash"
+      },
+      {
+        "hooks": [
+          {
+            "command": "H=\"${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}/.claude/bd-cue-hook.sh\"; if [ -f \"$H\" ]; then bash \"$H\"; else echo \"\u26a0 bd-cue-hook.sh NOT FOUND at $H \u2014 no related-work pointers and no memories for the command at hand. Restore the tracked script (git checkout) or re-run the beads-agent-pipeline installer, then check .claude/settings.json.\"; fi",
+            "type": "command"
+          }
+        ],
+        "matcher": "Bash|Edit|Write|MultiEdit|NotebookEdit"
       }
     ],
     "SessionStart": [

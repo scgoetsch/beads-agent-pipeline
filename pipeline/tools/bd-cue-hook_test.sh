@@ -83,6 +83,24 @@ out=$(prompt "do $C" s8)
 chk "its own memory, not the other topic's"   "$(grep -c 'memory landing-deploy' <<<"$out")/$(grep -c 'consolidation-loop' <<<"$out")" "1/0"
 chk "a header always has a pointer under it"  "$(h=$(grep -c '^Related' <<<"$out"); p=$(grep -c '^  ' <<<"$out"); { [ "$h" -eq 0 ] || [ "$p" -gt 0 ]; } && echo ok)" ok
 
+echo "### a memory that names this moment (cairn cue, 0.11.0)"
+if (cd "$T/ws" && cairn cue --running x >/dev/null 2>&1); then
+  (cd "$T/ws" && cairn remember --key export-lies 'An export exits 0 when cut short: look for #END. when-running::`export.sh` when-editing::`*.pml`' >/dev/null 2>&1)
+  before() { jq -cn --arg t "$1" --arg v "$2" --arg s "$3" \
+               '{hook_event_name:"PreToolUse",session_id:$s,tool_name:$t,tool_input:(if $t=="Bash" then {command:$v} else {file_path:$v} end)}' \
+             | (cd "$T/ws" && bash .claude/bd-cue-hook.sh) 2>/dev/null; }
+  out=$(before Bash "cd x && ./export.sh --all" p1)
+  chk "the body arrives before the command"    "$(jqr '.hookSpecificOutput.additionalContext' <<<"$out" | grep -c 'export-lies.*look for #END')" 1
+  chk "as PreToolUse context, not a decision"  "$(jqr '.hookSpecificOutput | .hookEventName + "/" + (.permissionDecision // "none")' <<<"$out")" "PreToolUse/none"
+  chk "once per session"                       "$(before Bash "./export.sh" p1 | wc -c | tr -d ' ')" 0
+  chk "an edited file counts too"              "$(before Edit "/w/a.pml" p2 | grep -c export-lies)" 1
+  chk "writing about the command does not"     "$(before Bash "git commit -m 'run ./export.sh; then check'" p3 | wc -c | tr -d ' ')" 0
+  chk "another command: silent"                "$(before Bash "ls" p3 | wc -c | tr -d ' ')" 0
+  chk "a command starting with a dash: no error" "$(before Bash "--help" p3 | wc -c | tr -d ' ')" 0
+else
+  echo "  SKIP  this cairn has no cue verb (before 0.11.0)"
+fi
+
 echo
 printf 'RESULT: %d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

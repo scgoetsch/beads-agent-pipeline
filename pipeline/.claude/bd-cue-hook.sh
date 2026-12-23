@@ -17,6 +17,8 @@
 # "zd8s" that is an issue in this store) and PostToolUse on Bash (`cairn update <id> --claim`,
 # `--status in_progress`, `cairn ready --claim`). Once per issue per session. Silent on any
 # failure and on a cairn without `search` (before 0.8.0): this hook only ever adds context.
+# PreToolUse on Bash and the edit tools: a memory whose body says it applies to this command or
+# file (`cairn cue`, cairn 0.11.0) is put in front of the agent, once per memory per session.
 # BD_CUE=0 turns it off; BD_CUE_ISSUES / BD_CUE_MEMORIES set how many pointers (default 3).
 # Root from this file's location, not a literal (see bd-prime-hook.sh). Open, but not silent.
 WS=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." 2>/dev/null && pwd -P)
@@ -62,6 +64,48 @@ session = re.sub(r"[^A-Za-z0-9._-]", "_", str(data.get("session_id") or ""))[:12
 
 FULL = re.compile(r"(?<![\w.-])([a-z][a-z0-9_]*(?:-[a-z0-9_]+)*-[0-9a-z]{2,10}(?:\.\d+)*)(?![\w-])")
 BARE = re.compile(r"(?<![\w./-])([0-9a-z]{3,8}(?:\.\d+)*)(?![\w/-])")
+state = os.path.join(os.environ.get("BD_CUE_STATE") or "", f"{session}.cued") if session else ""
+seen = set()
+if state:
+    try:
+        with open(state, encoding="utf-8") as fh:
+            seen = set(fh.read().split())
+    except OSError:
+        pass
+def remember_cued(names):
+    names = list(names)
+    if state and names:
+        try:
+            os.makedirs(os.path.dirname(state), exist_ok=True)
+            with open(state, "a", encoding="utf-8") as fh:
+                fh.write("".join(n + "\n" for n in names))
+        except OSError:
+            pass
+
+if event == "PreToolUse":
+    # A memory that names this moment (when-running::, when-editing::; cairn 0.11.0). The body, not
+    # a pointer: a cue is written for this command, and a pointer is one more thing not looked up.
+    tool, given = data.get("tool_name"), data.get("tool_input") or {}
+    if tool == "Bash":
+        out = cairn("cue", "--json", f"--running={given.get('command') or ''}")
+    elif tool in ("Edit", "Write", "MultiEdit", "NotebookEdit"):
+        out = cairn("cue", "--json", f"--editing={given.get('file_path') or given.get('notebook_path') or ''}")
+    else:
+        out = None
+    try:
+        rows = [r for r in json.loads(out or "[]") if "memory:" + r["key"] not in seen][:2]
+    except (ValueError, KeyError, TypeError):
+        rows = []
+    if rows:
+        text = "\n".join(f"Memory for this moment, {r['key']} ({r['cue']}): "
+                         f"{' '.join(r['value'].split())[:900]}"
+                         + (f"… [cairn recall {r['key']}]" if len(" ".join(r["value"].split())) > 900 else "")
+                         for r in rows)
+        print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse",
+                                                 "additionalContext": text}}))
+        remember_cued("memory:" + r["key"] for r in rows)
+    sys.exit(0)
+
 cands = []
 if event == "UserPromptSubmit":
     text = str(data.get("prompt") or "")[:4000]
@@ -93,14 +137,6 @@ cands = list(dict.fromkeys(cands))[:6]
 if not cands:
     sys.exit(0)
 
-state = os.path.join(os.environ.get("BD_CUE_STATE") or "", f"{session}.cued") if session else ""
-seen = set()
-if state:
-    try:
-        with open(state, encoding="utf-8") as fh:
-            seen = set(fh.read().split())
-    except OSError:
-        pass
 cands = [c for c in cands if c not in seen]
 if not cands:
     sys.exit(0)
@@ -165,13 +201,7 @@ for it in issues:
         lines.append(f"  memory {r['id']} — {preview(r['id'])}")
     blocks.append("\n".join(lines))
 
-if state and cued:
-    try:
-        os.makedirs(os.path.dirname(state), exist_ok=True)
-        with open(state, "a", encoding="utf-8") as fh:
-            fh.write("".join(c + "\n" for c in cued))
-    except OSError:
-        pass
+remember_cued(cued)
 if not blocks:
     sys.exit(0)
 text = "\n".join(blocks)[:2500]
