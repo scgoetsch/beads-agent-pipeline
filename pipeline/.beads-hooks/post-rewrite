@@ -1,0 +1,10 @@
+#!/usr/bin/env sh
+# post-rewrite — shipped by beads-agent-pipeline. After a rebase (`git pull --rebase` too), bring this
+# clone's cairn store up to the tracked exports git brought in. post-checkout runs when the rebase
+# starts, and cairn 0.13.0 waits there on purpose: an abort can still take the files back. Its verdict
+# goes to stderr; it never fails the git command. `git commit --amend` runs this hook as well, and
+# moves nothing the store follows.
+if [ "${1:-}" = rebase ] && command -v cairn >/dev/null 2>&1 && [ -d .cairn ]; then
+  cairn sync >&2 || :
+fi
+exit 0

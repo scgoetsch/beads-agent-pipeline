@@ -352,7 +352,7 @@ backup() {  # backup ABS_PATH -> a copy under $BACKUP at its repo-relative path
 }
 bd_left=0
 # 1. bd's managed block in every git hook. A hook with nothing left but comments was bd's alone:
-#    ours replaces it where we ship one (post-merge, post-checkout, pre-commit), else it goes.
+#    ours replaces it where we ship one (post-merge, post-checkout, post-rewrite, pre-commit), else it goes.
 for h in "$TARGET"/.beads-hooks/*; do
   [ -f "$h" ] || continue
   case ${h##*/} in *.new|*.bak*|*.sample) continue ;; esac
@@ -628,9 +628,9 @@ done < <(cd "$PAYLOAD" && find docs -type f | sort)
 
 hdr "repo guards (.beads-hooks/)"
 # pre-commit runs `cairn check`, the two path guards and the export freshness check;
-# post-merge and post-checkout run `cairn sync`, which brings this clone's store up to the
+# post-merge, post-checkout and post-rewrite run `cairn sync`, which brings this clone's store up to the
 # exports a pull or a checkout brought in. bd's blocks were taken out above ("leaving bd").
-for h in pre-commit post-merge post-checkout; do install_file ".beads-hooks/$h" 755; done
+for h in pre-commit post-merge post-checkout post-rewrite; do install_file ".beads-hooks/$h" 755; done
 
 # ------------------------------------------------------------- agent docs --
 hdr "agent docs (AGENTS.md + CLAUDE.md)"

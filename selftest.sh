@@ -67,7 +67,7 @@ grep -q 'AGENTS.md' "$T/.install.log" && ok "installer reports what it did" || b
 
 printf '\n\033[1m### the payload is actually there\033[0m\n'
 for f in AGENTS.md .claude/settings.json .claude/bd-prime-hook.sh .claude/bd-prerun-hook.sh \
-         .claude/bd-stop-hook.sh .claude/bd-cue-hook.sh .beads-hooks/pre-commit .beads-hooks/post-merge .beads-hooks/post-checkout tools/sweep.sh \
+         .claude/bd-stop-hook.sh .claude/bd-cue-hook.sh .beads-hooks/pre-commit .beads-hooks/post-merge .beads-hooks/post-checkout .beads-hooks/post-rewrite tools/sweep.sh \
          tools/refresh-beads-exports.sh tools/new-worktree.sh \
          docs/ops/hooks-and-portability.md .claude/skills/triage/SKILL.md \
          .claude/skills/README.md tools/check-no-agent-cache-paths.sh \
@@ -120,7 +120,7 @@ for s in tools/check-agent-docs-linked.sh tools/hook_portability_test.sh tools/s
          tools/agent_docs_test.sh \
          tools/check-no-agent-cache-paths_test.sh tools/check-agent-docs-linked_test.sh \
          tools/audit_wikilinks_test.sh tools/memory-curation-gate_test.sh \
-         tools/refresh-beads-exports_test.sh tools/new-worktree_test.sh; do
+         tools/refresh-beads-exports_test.sh tools/two-clones_test.sh tools/new-worktree_test.sh; do
   suite_tmp=$(mktemp -d)
   if (cd "$T" && TMPDIR="$suite_tmp" ./$s) >"$T/.suite.log" 2>&1; then ok "$s"
   else bad "$s"; tail -35 "$T/.suite.log" | sed 's/^/        /'; fi

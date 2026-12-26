@@ -159,7 +159,7 @@ whose staged exports differ from the store, or whose history is not an append to
 that cannot run is "not compared", said on stderr, and the commit goes through. It refuses to
 write over the files from a store that is behind them or has diverged (another clone's work came
 in: `cairn sync` first; two clones wrote: `cairn merge` during the git merge or rebase, cairn 0.13.0). The pre-commit also runs `cairn
-check`, and `post-merge` / `post-checkout` run `cairn sync`.
+check`, and `post-merge` / `post-checkout` / `post-rewrite` run `cairn sync`.
 
 **`tools/new-worktree.sh`** — a second working tree that shares this checkout's store through an
 untracked `.cairn/redirect`, written before the checkout so the post-checkout sync cannot build a
@@ -343,7 +343,7 @@ hand.
 - **Not tied to one agent harness — but be precise about it.** The default session hooks are
   Claude Code's `settings.json` format. Pi needs the opt-in trusted project extension; agy, a Grok
   REPL and Cursor run neither. Everything at the git layer (`.beads-hooks/pre-commit`: `cairn
-  check`, agent-cache paths, agent-docs symlink, export freshness; `post-merge`/`post-checkout`:
+  check`, agent-cache paths, agent-docs symlink, export freshness; `post-merge`/`post-checkout`/`post-rewrite`:
   `cairn sync`), every tool and `AGENTS.md` itself work anywhere. That split is
   deliberate: a session hook binds one harness, `git commit` binds all of them, so anything that
   must not escape the repo is enforced there. Full matrix of what fires where, and how to prime a
@@ -478,7 +478,7 @@ For a bd user who pulls 0.2.0 and re-runs `install.sh`:
 Inside the target repo: `.claude/` (three hook scripts, `memory-hot.txt`, `settings.json` merged
 with a backup at `settings.json.bak.<epoch>`, `skills/`, `site-checks/`), optional `.pi/extensions/`
 (with `--with-pi` only), `tools/`, `docs/ops/`, `.beads-hooks/` (`pre-commit`, `post-merge`,
-`post-checkout`), `AGENTS.md` (only if absent) and the `CLAUDE.md` symlink, plus `core.hooksPath`
+`post-checkout`, `post-rewrite`), `AGENTS.md` (only if absent) and the `CLAUDE.md` symlink, plus `core.hooksPath`
 in git config. In a repo that had the 0.1 pipeline: the old tracker's blocks and harness hooks are removed in place, each
 edited file backed up under `.git/beads-agent-pipeline-backup/<timestamp>/`, and sibling worktrees
 get an untracked `.cairn/redirect`. Linked worktrees are supported: the installer enables

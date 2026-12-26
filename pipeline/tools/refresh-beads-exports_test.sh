@@ -312,6 +312,21 @@ chk "  it names the file left behind"              "$(said 'in .beads/: issues.j
 chk "  --cached refuses too"                       "$(run --cached)" 1
 rm -f "$R/.beads/issues.jsonl"
 chk "removed: run -> 0"                            "$(run)" 0
+echo "### in a merge each side's lines must survive, in whatever order (two worktrees of one store)"
+G="git -C $R -c user.name=t -c user.email=t@t -c core.hooksPath=/dev/null"
+ev() { printf '{"_type":"event","id":"ev-%s","kind":"x","issue_id":null,"memory_key":"k","actor":"al","created_at":"2026-10-16T10:00:0%s","data":{}}' "$1" "$2"; }
+cairn_rows "$I1" "$M1"; W1=$(ev w1 3); W2=$(ev w2 4)
+printf '%s\n' "$E1" > "$BD_STUB_DIR/events"; $G rm -rq --cached .cairn; run >/dev/null; $G add .cairn; $G commit -qm base
+$G checkout -qb other; printf '%s\n' "$E1" "$W2" > "$R/.cairn/events.jsonl"; $G commit -qam other
+$G checkout -q -; printf '%s\n' "$E1" "$W1" > "$R/.cairn/events.jsonl"; $G commit -qam mine
+printf '%s\n' "$E1" "$W2" "$W1" > "$BD_STUB_DIR/events"
+chk "no merge: HEAD's lines moved -> 1"            "$(run)" 1
+$G merge -q other >/dev/null 2>&1
+chk "in the merge: every line there -> 0"          "$(run)" 0
+printf '%s\n' "$E1" "$W1" > "$BD_STUB_DIR/events"
+chk "  the other side's line missing -> 1"         "$(run)" 1
+$G merge --abort >/dev/null 2>&1; $G checkout -q -f; rm -f "$BD_STUB_DIR/events"; run >/dev/null 2>&1
+
 echo "### files cairn merge staged (cairn 0.13.0): ahead of the store until the commit"
 cairn_rows "$I1"; rm -f "$BD_STUB_DIR/events"; printf 'behind: 1 events in the files the store does not have\n' > "$BD_STUB_DIR/sync"
 git -C "$R" add .cairn

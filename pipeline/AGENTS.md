@@ -90,7 +90,7 @@ comparison did not happen and the commit goes through — that is "not compared"
 
 **Another clone** (another machine, CI, a re-clone) has a cairn store of its own; git carries only
 the four files. `cairn sync` brings a store up to the exports a pull brought in (a fresh clone
-builds its store with it); the session-start hook and the post-merge / post-checkout hooks run it.
+builds its store with it); the session-start hook and the post-merge / post-checkout / post-rewrite hooks run it.
 While a store is behind the exports, or both clones wrote (diverged), every cairn write is refused
 and the export refresh refuses to write, naming the fix; `cairn merge`, run during the git merge or rebase that met them, joins two clones' writes and
 refuses the whole merge, naming them, when both changed the same thing (cairn 0.13.0; `cairn sync` after the commit).
@@ -344,8 +344,8 @@ that issue's text: one line each, ranked, not all relevant; read what fits (`BD_
 `docs/ops/hooks-and-portability.md`. Optional site checks live in `.claude/site-checks/`.
 
 **Repo guards** (`.beads-hooks/`, via `core.hooksPath`) — `pre-commit` runs `cairn check`, the
-agent-cache path guard, the agent-docs guard and the export freshness guard; `post-merge` and
-`post-checkout` run `cairn sync`. These are the guards
+agent-cache path guard, the agent-docs guard and the export freshness guard; `post-merge`,
+`post-checkout` and `post-rewrite` run `cairn sync`. These are the guards
 that fire for EVERY agent, not just Claude Code — `docs/ops/other-harnesses.md` has the matrix of
 what runs where.
 

@@ -100,12 +100,12 @@ if [ -n "${1:-}" ] && { [ "$1" -eq 0 ] && [ "${2:-0}" -lt 7 ]; }; then
 fi
 set --
 
-# In the middle of a git merge or rebase, `cairn merge` (cairn 0.13.0) stages the joined files of two
-# clones, and the store follows only once the commit exists: until then they differ on purpose.
-# cairn checked every line of both histories before it staged them, and answers here whether the
-# index still holds exactly those files. An older cairn has no such question (exit 2): go on.
+# In the middle of a git merge, rebase or cherry-pick the staged files can be ahead of the store on
+# purpose: `cairn merge` (cairn 0.13.0) joined two clones' files, or git took the other clone's by
+# itself and stopped on something else. The store follows only once the commit exists. cairn answers
+# here whether the index holds exactly such files, with all of this store's events in them. An older cairn has no such question (exit 2): go on.
 if [ "$mode" = cached ] && cairn merge --staged >/dev/null 2>&1; then
-  echo "beads-exports: the staged exports are what cairn merge joined; run cairn sync after the commit." >&2
+  echo "beads-exports: the staged exports are ahead of the store because of the git operation under way; run cairn sync after the commit." >&2
   exit 0
 fi
 
@@ -227,6 +227,11 @@ PAIRS="issues:$ISSUES memories:$MEMORIES"
     # the move (the move commit itself compares against the old path).
     git show "$ref:$X/events.jsonl" > "$tmp/events.$ref" 2>/dev/null \
       || git show "$ref:.beads/events.jsonl" > "$tmp/events.$ref" 2>/dev/null || continue
+    # In a merge the two sides may hold the same lines in another order, once `cairn merge` has put
+    # each clone's own first: there every line must survive, wherever it is.
+    if git rev-parse -q --verify MERGE_HEAD >/dev/null 2>&1; then
+      [ -n "$(LC_ALL=C comm -23 <(LC_ALL=C sort "$tmp/events.$ref") <(LC_ALL=C sort "$tmp/events.new") | head -n 1)" ] || continue
+    fi
     n=$(wc -c < "$tmp/events.$ref" | tr -d ' ')
     # head -c | cmp, not cmp -n (GNU): on macOS CI the cmp -n form read every append as dropped
     # history (2026-11-08).
