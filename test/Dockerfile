@@ -26,7 +26,7 @@ RUN apt-get update \
 USER tester
 # cairn: a clone at a pinned commit (the commit of cairn 0.10.0) and a symlink of bin/cairn,
 # as its README installs it. Keep CAIRN_REF in step with .github/workflows/selftest.yml.
-ARG CAIRN_REF=145d46e51880ade1e10c998bf837a56c18cfa0cc
+ARG CAIRN_REF=83f7fa2d39be3bfa75412ed7785a6c1c63e2a3ac
 RUN git init -q /home/tester/cairn \
  && git -C /home/tester/cairn fetch -q --depth 1 https://github.com/scgoetsch/cairn "$CAIRN_REF" \
  && git -C /home/tester/cairn checkout -q FETCH_HEAD \
