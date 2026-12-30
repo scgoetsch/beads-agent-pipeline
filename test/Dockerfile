@@ -24,9 +24,9 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends jq ripgrep \
  && rm -rf /var/lib/apt/lists/*
 USER tester
-# cairn: a clone at a pinned commit (the commit of cairn 0.14.0) and a symlink of bin/cairn,
+# cairn: a clone at a pinned commit (the commit of cairn 0.14.1) and a symlink of bin/cairn,
 # as its README installs it. Keep CAIRN_REF in step with .github/workflows/selftest.yml.
-ARG CAIRN_REF=dda14bfe0ccfdeb0615ba60f04ff2ce78b1da36a
+ARG CAIRN_REF=ea4741f4203dacf95ce82b14a7d03be79501d30c
 RUN git init -q /home/tester/cairn \
  && git -C /home/tester/cairn fetch -q --depth 1 https://github.com/scgoetsch/cairn "$CAIRN_REF" \
  && git -C /home/tester/cairn checkout -q FETCH_HEAD \
