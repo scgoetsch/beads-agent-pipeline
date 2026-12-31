@@ -36,6 +36,10 @@ chk() { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1 (got '$2', want '$3')"; f
 # installed guard rejects -- the pipeline's own files must commit clean under its own hooks.
 BAD_HOME=/home/someone; BADP="$BAD_HOME/.claude/projects/abc/p.png"
 
+printf '\n\033[1m### upgrade history\033[0m\n'
+if python3 -I "$SRC/generate-shipped.py" --check; then ok "shipped.sha256 is up to date"
+else bad "shipped.sha256 is out of date (run ./generate-shipped.py)"; fi
+
 printf '\n\033[1m### install into a fresh git repo\033[0m\n'
 git -C "$T" init -q
 git -C "$T" config user.email selftest@example.com
@@ -256,7 +260,7 @@ else bad "Pi adapter event suite passes in the installed clone"; tail -30 "$Q/.s
 "$SRC/install.sh" --with-pi "$Q" >"$Q/.rerun.log" 2>&1
 grep -q 'nothing to do' "$Q/.rerun.log" && ok "--with-pi: second install is a no-op" || bad "--with-pi: second install is a no-op"
 printf 'custom guard\n' > "$Q/.pi/extensions/beads-pipeline.ts"
-"$SRC/install.sh" --with-pi "$Q" >"$Q/.custom.log" 2>&1
+"$SRC/install.sh" --with-pi --upgrade "$Q" >"$Q/.custom.log" 2>&1
 chk "--with-pi: modified adapter preserved" "$(cat "$Q/.pi/extensions/beads-pipeline.ts")" "custom guard"
 cmp -s "$SRC/pipeline/.pi/extensions/beads-pipeline.ts" "$Q/.pi/extensions/beads-pipeline.ts.new" \
   && ok "--with-pi: replacement staged as .new" || bad "--with-pi: replacement staged as .new"
@@ -360,7 +364,7 @@ cmp -s "$T/.settings.before-rerun" "$T/.claude/settings.json" && ok "merged user
 jq '.hooks.Notification = [{"matcher":"","hooks":[{"type":"command","command":"notify-send done"}]}]
     | .hooks.SessionStart = [{"matcher":"","hooks":[{"type":"command","command":"bd prime --hook-json"}]}]' \
   "$T/.claude/settings.json" > "$T/.settings.mixed" && cp -f "$T/.settings.mixed" "$T/.claude/settings.json"
-"$SRC/install.sh" "$T" >"$T/.install7.log" 2>&1; rc7=$?
+"$SRC/install.sh" --upgrade "$T" >"$T/.install7.log" 2>&1; rc7=$?
 chk "the untouched event's hook survives the merge" "$(jq -r '.hooks.Notification[0].hooks[0].command' "$T/.claude/settings.json")" "notify-send done"
 [ "$missing" -eq 0 ] && chk "...and that re-run exits 0" "$rc7" "0"
 # The pipeline's own 0.1 hook groups (the same commands, with the old missing-hook wording) are
@@ -395,7 +399,7 @@ cmp -s "$T/.agents.withblock" "$T/AGENTS.md" && ok "  …and AGENTS.md is not ed
 # The user's own edits are the whole point of the file: kept, nothing written beside it, and the
 # log says where our template is instead.
 printf 'MY OWN DOC\n' > "$T/AGENTS.md"
-"$SRC/install.sh" "$T" >"$T/.agents2.log" 2>&1
+"$SRC/install.sh" --upgrade "$T" >"$T/.agents2.log" 2>&1
 chk "existing AGENTS.md kept" "$(cat "$T/AGENTS.md")" "MY OWN DOC"
 [ -e "$T/AGENTS.md.new" ] && bad "no AGENTS.md.new dropped beside an edited AGENTS.md" \
   || ok "no AGENTS.md.new dropped beside an edited AGENTS.md"
@@ -680,6 +684,70 @@ chk "dry-run wrote no files" "$(ls -A "$D" | grep -v '^\.git$' | wc -l | tr -d '
 "$SRC/install.sh" --check "$D" >/dev/null 2>&1
 chk "check wrote no files" "$(ls -A "$D" | grep -v '^\.git$' | wc -l | tr -d ' ')" "0"
 rm -rf "$D"
+
+printf '\n\033[1m### --upgrade from a snapshot, with and without local edits\033[0m\n'
+# Ship two older versions, then the real payload. Throw away the source's git history BEFORE
+# installing. This works even when selftest itself is running from an archive.
+U=$(mktemp -d); snap="$U/source"; project="$U/my project"
+git init -q "$snap"; git init -q "$project"
+git -C "$snap" config user.email t@example.com; git -C "$snap" config user.name t
+cp -f "$SRC"/{.gitattributes,generate-shipped.py,install.sh} "$snap/"
+tool=tools/sweep.sh; hook=.beads-hooks/pre-commit; doc=docs/ops/concurrent-sessions.md
+for f in "$tool" "$hook" "$doc"; do
+  mkdir -p "$snap/pipeline/${f%/*}" "$project/${f%/*}"
+  printf 'first %s\n' "$f" > "$snap/pipeline/$f"; cp -f "$snap/pipeline/$f" "$project/$f"
+done
+# Like the actual 0.1 pre-commit: the installer strips bd's block before installing files.
+printf '%s\nbd hooks run pre-commit\n%s\n' "$BB" "$BE" >> "$snap/pipeline/$hook"
+cp -f "$snap/pipeline/$hook" "$U/old-hook"; cp -f "$U/old-hook" "$project/$hook"
+git -C "$snap" add -f pipeline && git -C "$snap" commit -qm first
+printf 'second\n' > "$snap/pipeline/$tool"
+git -C "$snap" commit -qam second
+cp -R "$SRC/pipeline/." "$snap/pipeline/"
+python3 -I "$snap/generate-shipped.py" && ok "generated history" || bad "generated history"
+rm -rf "$snap/.git"
+# Real shipped bytes, but at the wrong path. Neither flag should clobber them.
+cp -f "$project/$tool" "$U/mine"; cp -f "$U/mine" "$project/tools/sweep_test.sh"
+"$snap/install.sh" "$project" >"$U/default" 2>&1
+chk "default keeps the old tool" "$(cat "$project/$tool")" "first $tool"
+grep -q "$tool DIFFERS.*unedited.*--upgrade" "$U/default" && cmp -s "$project/$tool.new" "$SRC/pipeline/$tool" \
+  && ok "default offers .new and --upgrade" || bad "default offers .new and --upgrade"
+grep -q 'sweep_test.sh DIFFERS.*edited here' "$U/default" && cmp -s "$U/mine" "$project/tools/sweep_test.sh" \
+  && ok "default distinguishes a local edit" || bad "default distinguishes a local edit"
+grep -q "$hook DIFFERS.*unedited.*--upgrade" "$U/default" \
+  && ok "bd cleanup does not count as a user edit" || bad "bd cleanup does not count as a user edit"
+cp -f "$U/old-hook" "$project/$hook"          # start --upgrade with the whole 0.1 hook too
+printf 'second\n' > "$project/$tool.new"     # a stale offer, not today's bytes
+printf 'my notes\n' > "$project/$doc.new"
+printf '2001-01-01\t42\n' > "$project/.claude/memory-curation.txt"
+chmod 644 "$project/$tool"; chmod 755 "$project/$doc"
+t0=$(tree_sum "$project")
+for m in --dry-run --check; do
+  "$snap/install.sh" --upgrade "$m" --with-concurrent "$project" >"$U/$m" 2>&1
+  chk "--upgrade $m changes no file" "$(tree_sum "$project")" "$t0"
+done
+grep -q "$tool.*upgrad" "$U/--dry-run" && ok "dry run previews an upgrade" || bad "dry run previews an upgrade"
+"$snap/install.sh" --upgrade "$project" >"$U/upgrade" 2>&1
+for f in "$tool" "$hook"; do
+  cmp -s "$project/$f" "$SRC/pipeline/$f" && [ -x "$project/$f" ] && [ ! -e "$project/$f.new" ] \
+    && ok "upgraded $f, executable, shipped .new gone" || bad "upgraded $f, executable, shipped .new gone"
+done
+chk "--upgrade keeps the curation stamp" "$(cat "$project/.claude/memory-curation.txt")" "$(printf '2001-01-01\t42')"
+chk "--upgrade skips the opt-in doc by default" "$(cat "$project/$doc")" "first $doc"
+grep -q 'sweep_test.sh DIFFERS.*edited here' "$U/upgrade" && cmp -s "$U/mine" "$project/tools/sweep_test.sh" \
+  && cmp -s "$SRC/pipeline/tools/sweep_test.sh" "$project/tools/sweep_test.sh.new" \
+  && ok "--upgrade keeps edits with ours beside them" || bad "--upgrade keeps edits with ours beside them"
+mv -f "$project/tools/sweep_test.sh.new" "$project/tools/sweep_test.sh"
+"$snap/install.sh" --with-concurrent --upgrade "$project" >"$U/opt-in" 2>&1
+chk "clean upgrade exit matches dependencies" "$?" "$((missing > 0))"
+cmp -s "$project/$doc" "$SRC/pipeline/$doc" && ok "opt-in doc upgraded" || bad "opt-in doc upgraded"
+chk "user's .new survives an upgrade" "$(cat "$project/$doc.new")" "my notes"
+# Compare with a fresh doc rather than assuming a particular umask or Unix permission bits.
+python3 -I -c 'import os, sys; sys.exit(os.stat(sys.argv[1]).st_mode != os.stat(sys.argv[2]).st_mode)' \
+  "$project/$doc" "$project/docs/ops/hooks-and-portability.md" && ok "fresh doc mode" || bad "fresh doc mode"
+"$snap/install.sh" --upgrade --with-concurrent "$project" >"$U/again" 2>&1
+grep -q 'nothing to do' "$U/again" && ok "second upgrade is a no-op" || bad "second upgrade is a no-op"
+rm -rf "$U"
 
 printf '\n\033[1mRESULT: %d passed, %d failed\033[0m\n\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

@@ -4,8 +4,13 @@
 #     ./install.sh [TARGET_REPO]        # default: the current directory
 #     ./install.sh --check [TARGET]     # preflight only, changes nothing
 #     ./install.sh --dry-run [TARGET]   # print every action, change nothing
+#     ./install.sh --upgrade [TARGET]   # replace unedited older copies (combine with --dry-run)
 #     ./install.sh --with-concurrent [TARGET]  # also install the concurrent-sessions layer (see below)
 #     ./install.sh --with-pi [TARGET]   # also install project-local Pi session hooks (requires trust)
+#
+# By default a differing payload file is kept and ours lands beside it as .new. --upgrade replaces
+# only byte-for-byte matches to versions shipped at that path and removes matching .new copies.
+# Local edits still get a .new. Repeat --with-pi or --with-concurrent to upgrade those files too.
 #
 # THE STORE IS CAIRN (https://github.com/scgoetsch/cairn), 0.7.0 or later, and nothing else. This
 # release does not read bd. It REFUSES a target that still has a live bd store (.beads/ holding
@@ -24,12 +29,10 @@
 # IDEMPOTENT. Re-running is also how you repair a checkout whose config drifted: it reports
 # what it changed and what was already right.
 #
-# IT NEVER OVERWRITES YOUR CONTENT. An existing tools/ or docs/ file that differs from ours is left
-# in place and ours is written beside it as `.new`, with a line telling you; adopting it is a
-# manual `mv` (there is no upgrade path yet). An existing .claude/settings.json is MERGED: the
-# user hooks survive even on shared events. Identical pipeline groups are deduplicated and a
-# backup is kept. An existing AGENTS.md is kept and nothing is written beside it -- it is meant to
-# diverge.
+# EVEN WITH --upgrade, an existing .claude/settings.json is MERGED: the user hooks survive even
+# on shared events. Identical pipeline groups are deduplicated and a backup is kept. An existing
+# AGENTS.md is kept and nothing is written beside it -- it is meant to diverge. The memory
+# curation stamp is written only once.
 #
 # THE ONE EXCEPTION IS bd, IN A REPO THAT HAD IT. bd's managed blocks (`BEGIN/END BEADS
 # INTEGRATION`) are removed IN PLACE from every hook in .beads-hooks/, and hooks that run bd are
@@ -48,16 +51,17 @@ set -uo pipefail
 SRC=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 PAYLOAD="$SRC/pipeline"
 
-MODE=install; WITH_CONCURRENT=0; WITH_PI=0; TARGET=""
+MODE=install; UPGRADE=0; WITH_CONCURRENT=0; WITH_PI=0; TARGET=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --check)    MODE=check ;;
     --dry-run)  MODE=dryrun ;;
+    --upgrade)  UPGRADE=1 ;;
     --no-shell) echo "note: --no-shell does nothing since 0.2.0 (the installer writes no ~/.bashrc block); accepted so old commands still run" >&2 ;;
     --with-concurrent) WITH_CONCURRENT=1 ;;
     --with-peer) WITH_CONCURRENT=1; echo "note: --with-peer is now --with-concurrent (accepted; update your command)" >&2 ;;
     --with-pi)   WITH_PI=1 ;;
-    -h|--help)  sed -n '2,13p' "$0"; exit 0 ;;
+    -h|--help)  sed -n '2,/^# off bd/p' "$0"; exit 0 ;;
     -*)         echo "unknown option: $1" >&2; exit 2 ;;
     *)          TARGET=$1 ;;
   esac
@@ -189,6 +193,7 @@ say "  every tool in tools/, and AGENTS.md itself."
 say "  Full matrix of what fires where: docs/ops/other-harnesses.md"
 
 [ -d "$PAYLOAD" ] || { warn "payload missing: $PAYLOAD"; exit 1; }
+[ -r "$SRC/shipped.sha256" ] || { warn "payload history missing: $SRC/shipped.sha256"; exit 1; }
 
 hdr "target"
 if [ ! -d "$TARGET" ]; then warn "no such directory: $TARGET"; exit 1; fi
@@ -310,17 +315,76 @@ if [ "$NEED_REDIRECT" -eq 1 ]; then
 fi
 
 # ------------------------------------------------------------------- files --
-BD_ERA_KEPT=""
-# Copy a payload file. Never clobbers content the user may have edited: identical is a no-op,
-# different lands as `<file>.new` unless we are the only author it has ever had.
+BD_ERA_KEPT=""; STRIPPED_HOOKS=""
+# Only hash differing files. Read raw bytes, not what git in the target would stage (filters,
+# autocrlf). The list travels with the installer, even in a git archive without any history.
+shipped() {  # shipped RELPATH FILE (also used for RELPATH.new)
+  [ -f "$2" ] && [ ! -L "$2" ] || return 1
+  python3 -I - "$SRC/shipped.sha256" "$1" "$2" <<'PY'
+import hashlib, sys
+manifest, rel, path = sys.argv[1:]
+digest = hashlib.sha256()
+with open(path, "rb") as f:
+    for chunk in iter(lambda: f.read(65536), b""):
+        digest.update(chunk)
+with open(manifest, encoding="utf-8") as versions:
+    sys.exit(0 if f"{digest.hexdigest()}  {rel}\n" in versions else 1)
+PY
+}
+
+# Copy to a fresh name on the same filesystem, then rename. cp onto an existing file keeps
+# its old mode (wrong even for docs) and would also overwrite any other hard link to it.
+replace_payload() (  # replace_payload SRC DST MODE
+  local tmp
+  tmp=$(mktemp -d "$2.tmp.XXXXXX") || exit 1
+  trap 'rm -rf "$tmp"' EXIT
+  cp -f "$1" "$tmp/file" && { [ -z "$3" ] || chmod "$3" "$tmp/file"; } && mv -f "$tmp/file" "$2"
+)
+
+upgrade_file() {  # upgrade_file RELPATH MODE
+  local rel=$1 dst="$TARGET/$1"
+  if [ "$MODE" = dryrun ]; then
+    printf '  \033[36m[dry-run]\033[0m %s — upgrade from an unedited shipped version\n' "$rel"
+  else
+    replace_payload "$PAYLOAD/$rel" "$dst" "$2" || { warn "$rel — upgrade failed"; return 1; }
+    did "$rel — upgraded from an unedited shipped version"
+  fi
+  if shipped "$rel" "$dst.new"; then
+    run rm -f "$dst.new" || { warn "could not remove $rel.new"; return 1; }
+    [ "$MODE" = dryrun ] || did "removed $rel.new (shipped copy)"
+  fi
+}
+
 install_file() { # install_file <relpath> [mode]
-  local rel=$1 mode=${2:-} src="$PAYLOAD/$1" dst="$TARGET/$1"
+  local rel=$1 mode=${2:-} src="$PAYLOAD/$1" dst="$TARGET/$1" reason="edited here" dir=$1 original
   [ -f "$src" ] || { warn "payload file missing: $rel"; return 1; }
+  while [[ $dir == */* ]]; do
+    dir=${dir%/*}
+    [ ! -L "$TARGET/$dir" ] || { warn "$rel — not installing through symlink $dir"; return 1; }
+  done
+  if [ -L "$dst" ] || { [ -e "$dst" ] && [ ! -f "$dst" ]; }; then
+    warn "$rel is not a regular file — kept"; return 1
+  fi
   if [ -e "$dst" ]; then
     if cmp -s "$src" "$dst"; then say "$rel (already current)"; return 0; fi
-    run cp -f "$src" "$dst.new"
-    warn "$rel DIFFERS — yours kept, ours written to $rel.new"
-    say "    compare: diff \"$dst\" \"$dst.new\""
+    # The old pre-commit shipped WITH bd's block. Compare the bytes we found, not the
+    # result of stripping it. Only consult a backup made by this very run.
+    original=$dst
+    case " $STRIPPED_HOOKS " in *" $rel "*) original="$BACKUP/$rel" ;; esac
+    if shipped "$rel" "$original"; then
+      if [ "$UPGRADE" -eq 1 ]; then upgrade_file "$rel" "$mode"; return; fi
+      reason="an older version we shipped, unedited (re-run with --upgrade)"
+      [ "$original" = "$dst" ] || reason="an older version we shipped, unedited before bd cleanup (now stripped; --upgrade needs the original)"
+    fi
+    if [ -L "$dst.new" ] || { [ -e "$dst.new" ] && [ ! -f "$dst.new" ]; }; then
+      warn "$rel DIFFERS — $reason; kept, cannot write over non-regular $rel.new"
+    else
+      if ! cmp -s "$src" "$dst.new"; then
+        run replace_payload "$src" "$dst.new" "" || { warn "$rel DIFFERS — $reason; could not write $rel.new"; return 1; }
+      fi
+      warn "$rel DIFFERS — $reason; yours kept, ours written to $rel.new"
+      say "    compare: diff \"$dst\" \"$dst.new\""
+    fi
     # A bd-era copy of a pipeline file is not merely different: it reads .claude/store-cli and can
     # still run bd (the session hooks, the pre-commit's bd-memgraph stanza). Say that by name.
     case $rel in *.md|*_test.sh) ;; *)    # a doc or a suite that mentions them runs nothing
@@ -354,7 +418,7 @@ bd_left=0
 # 1. bd's managed block in every git hook. A hook with nothing left but comments was bd's alone:
 #    ours replaces it where we ship one (post-merge, post-checkout, post-rewrite, pre-commit), else it goes.
 for h in "$TARGET"/.beads-hooks/*; do
-  [ -f "$h" ] || continue
+  [ -f "$h" ] && [ ! -L "$h" ] && [ ! -L "$TARGET/.beads-hooks" ] || continue
   case ${h##*/} in *.new|*.bak*|*.sample) continue ;; esac
   grep -q 'BEGIN BEADS INTEGRATION\|END BEADS INTEGRATION' "$h" || continue
   bd_left=1; rel=.beads-hooks/${h##*/}
@@ -377,6 +441,7 @@ for h in "$TARGET"/.beads-hooks/*; do
     did "$rel held only bd's block — removed (backup under $BACKUP)"
   else
     printf '%s\n' "$rest" > "$h"     # > on the existing file keeps its mode
+    [ -f "$PAYLOAD/$rel" ] && STRIPPED_HOOKS="$STRIPPED_HOOKS $rel"
     did "$rel — bd's managed block removed in place (backup under $BACKUP)"
   fi
 done

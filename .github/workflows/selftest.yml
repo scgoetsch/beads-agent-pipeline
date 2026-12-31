@@ -65,6 +65,8 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0  # selftest checks shipped.sha256 against every revision on this branch
 
       - name: "macOS: bash ≥ 4 and ripgrep from Homebrew"
         if: runner.os == 'macOS'

@@ -27,14 +27,11 @@ changes in each are in [CHANGELOG.md](CHANGELOG.md). Problems go to
 [the issue tracker](https://github.com/scgoetsch/beads-agent-pipeline/issues), with the command
 and its output.
 
-Existing tool and documentation files are not overwritten: ours lands beside a differing file as
-`.new`. An existing `settings.json` is merged with a backup: user hooks survive, including on the
-same events. An existing `AGENTS.md` is kept and nothing is written beside it — it is meant to
-diverge from the template, and the log says where the template is. `--check` inspects,
-`--dry-run` prints every action. Nothing outside the repo is written. Re-running repairs a
-checkout whose config drifted; a tool that changed upstream lands as `.new` for you to adopt. In a
-repo that had the 0.1 pipeline, the old tracker's hooks are the exception: they are removed in
-place (see [the migration](#moving-a-repo-off-bd), step 7).
+By default, differing tools, hooks and docs are kept and ours lands beside them as `.new`.
+[**`--upgrade`**](#upgrading-an-installed-project) replaces only unedited older copies. Re-running
+also repairs a checkout whose config drifted. `--check` inspects, `--dry-run` prints every action.
+In a repo that had the 0.1 pipeline, the old tracker's hooks are the exception: they are removed
+in place (see [the migration](#moving-a-repo-off-bd), step 7).
 
 **`--with-pi` is opt-in**: it installs a project-local Pi extension that reuses the Claude hook
 scripts for session priming, command guards, compaction refresh and settled reminders. Pi must
@@ -371,6 +368,38 @@ Every clone runs `git config core.hooksPath .beads-hooks` once (or the installer
 it is local config and no clone inherits it, so until then nothing in `.beads-hooks/` runs and
 only the session-start hook syncs the store.
 
+## Upgrading an installed project
+
+From the newer pipeline checkout or unpacked release archive:
+
+```bash
+./install.sh --upgrade --dry-run /path/to/your-project
+./install.sh --upgrade /path/to/your-project
+```
+
+Repeat `--with-pi` or `--with-concurrent` if you want those files upgraded too. Review the diff,
+run the project's suites and commit the changes. If the store is still bd's, **move it first**
+([below](#moving-a-repo-off-bd)); `--upgrade` does not migrate a store.
+
+A plain re-run still writes `<file>.new` beside a differing file. The `DIFFERS` line now tells
+which of two cases you have:
+
+- **An older version we shipped, unedited.** `--upgrade` replaces it with the same bytes and mode
+  as a fresh install. It removes a leftover `.new` only if that too matches a version shipped at
+  this path. You can skip releases: every commit on this branch counts, not just the tags.
+- **Edited here.** Even with `--upgrade`, your copy stays and the installer offers ours as `.new`.
+  Diff and reconcile it by hand. A change of line endings counts as an edit, as does copying
+  another tool over this one: the match is byte for byte at the **same path**.
+
+Either way, `AGENTS.md` stays yours (no `.new`), `.claude/settings.json` is merged with a backup
+when `jq` is available (user hooks survive even on shared events), and `.claude/memory-curation.txt`
+is stamped only once.
+
+**Maintainers:** `shipped.sha256` travels with `install.sh`, not into the target. After changing
+`pipeline/`, run `./generate-shipped.py` in a full checkout and commit the result with the change.
+It hashes past revisions and the working payload. `./selftest.sh` checks the list against both;
+in a shallow clone or archive it checks only the versions available there. CI uses full history.
+
 ## Moving a repo off bd
 
 For a repo that has the 0.1 pipeline and its store in bd. **Store first, hooks second; in this
@@ -415,7 +444,8 @@ The Dolt repository is read from a copy, never in place. A `.beads/` holding bot
    still in `.beads-hooks/`, and a commit runs them — its pre-commit re-exports and stages
    `.beads/issues.jsonl` (the split again), and `--no-verify` would not help, because it does not
    skip `prepare-commit-msg`, which bd also installs.
-7. **Then install the cairn-only pipeline, and commit the store with it.** `install.sh` removes
+7. **Then install the cairn-only pipeline, and commit the store with it.** Use `--upgrade` on
+   this first run to recognise the old `pre-commit` before its bd block is stripped. `install.sh` removes
    bd's managed blocks from every git hook in `.beads-hooks/` in place, bd's harness entries (`bd
    prime` in `.claude/settings.json` and `settings.local.json`, the Codex and Cursor hooks), and
    the `~/.bashrc` block for this repo; writes `.cairn/redirect` in sibling worktrees; backs up
@@ -455,10 +485,6 @@ For a bd user who pulls 0.2.0 and re-runs `install.sh`:
 
 ## Known limitations
 
-- **No upgrade path.** The installer never overwrites a file you have (the old tracker's managed
-  blocks aside, in a repo that had the 0.1 pipeline). When a shipped tool changes upstream, re-running the installer lands it as
-  `tools/<name>.new` with a `DIFFERS` line; diff it, `mv -f` it into place, `chmod 755`. Tracked; a
-  hash manifest is the likely fix.
 - **The names are still beads'.** `bd-prime-hook.sh`, `bd-prerun-hook.sh`, `bd-stop-hook.sh`, `bd-cue-hook.sh`,
   `.beads-hooks/`, `.pi/extensions/beads-pipeline.ts`, `BEADS_ACTOR`, the `BD_*` knobs,
   `.git/bd-session-claims/` and `tools/refresh-beads-exports.sh` keep their names in this release:

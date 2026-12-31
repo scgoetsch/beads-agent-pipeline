@@ -54,7 +54,7 @@ hooks remain the harness-independent enforcement layer for committed artifacts; 
 if `core.hooksPath` is wired on that clone. A copied `.pi/extensions/` file, a trusted project,
 or an installed `pi` binary alone does not prove the tool-call handler fired.
 
-Installer policy is the same as for the other files: a differing existing Pi adapter is **kept**
-and the new version lands as `.new`; unrelated `.pi/extensions/` files and Pi settings are not
-modified. There is no global install and no change to project-trust settings. Re-run the adapter
-suite and a real smoke after adopting a `.new` file.
+Use `install.sh --with-pi --upgrade <repo>` to replace an unedited older adapter. By default,
+or if you edited it, the adapter is **kept** and the new version lands as `.new`. Unrelated
+`.pi/extensions/` files and Pi settings are not modified. There is no global install and no
+change to project-trust settings. Re-run the adapter suite and a real smoke after an upgrade.

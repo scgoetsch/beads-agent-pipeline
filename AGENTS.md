@@ -230,9 +230,9 @@ box.
 
 ## Updating a project later
 
-The installer never overwrites a file you already have. When you pull a newer pipeline and re-run
-it, a changed tool lands as `tools/<name>.new` with a `DIFFERS` line; diff it, then `mv -f` it into
-place and `chmod 755`. There is no automatic upgrade path yet. `AGENTS.md` is yours and is never
-offered as `.new`; the template is `pipeline/AGENTS.md` in the pipeline checkout. A project that
-had the 0.1 pipeline (on the old tracker) follows README.md, "Moving a repo off bd", before it
-re-runs the installer.
+A project on the old tracker follows README.md, "Moving a repo off bd", before it re-runs the
+installer. Otherwise preview `./install.sh --upgrade --dry-run TARGET`, then repeat without
+`--dry-run`. Include `--with-pi` or `--with-concurrent` for those files. Only unedited shipped
+copies are upgraded. A local edit still gets a `DIFFERS` line and a `.new` to reconcile by hand;
+without `--upgrade` so does an unedited older version. `AGENTS.md` is yours and is never offered
+as `.new`; the template is `pipeline/AGENTS.md` in the pipeline checkout.

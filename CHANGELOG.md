@@ -2,6 +2,7 @@
 
 ## v0.2.3 — unreleased
 
+- **`install.sh --upgrade`** replaces unedited older copies and removes leftover `.new` files that match a version shipped at the same path. A plain install still offers `.new`; `DIFFERS` now distinguishes older copies from local edits, which are kept either way. `shipped.sha256` covers the branch's history, so upgrades work from a release archive too.
 - **cairn 0.10.0**, which follows bd 1.4: taking over another session's live claim now needs `--force`. The pre-run hook's message and the AGENTS.md template say so. The minimum stays 0.7.0; before 0.10.0 `update` has no `--force`, so leave it out there.
 - **CI and the container** are pinned to the same cairn commit again (now `ea4741f`, 0.14.1); the container had stayed on v0.7.0. With 0.13.0, `cairn sync` could not bring an existing store up to date on native Windows (it renamed the open database), and `tools/two-clones_test.sh` failed there; 0.13.1 writes the new content into the same file. 0.14.0 reads a checkout with CRLF files, no longer hangs on a history file cut short while it is read, and starts faster (`cairn cue`, which the cue hook runs before each command, about 40 ms instead of 59).
 - **`.claude/bd-cue-hook.sh` works on Windows.** It had printed nothing there since v0.2.2: a native Windows Python starts only `.exe` files, so every `cairn` call failed, silently by design. It now goes through Git Bash by full path, and prints UTF-8 with bare LF. Its test strips the CR a native Python or jq adds.
