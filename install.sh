@@ -9,7 +9,7 @@
 #     ./install.sh --with-pi [TARGET]   # also install project-local Pi session hooks (requires trust)
 #
 # By default a differing payload file is kept and ours lands beside it as .new. --upgrade replaces
-# only byte-for-byte matches to versions shipped at that path and removes matching .new copies.
+# only files that match a version shipped at that path (line endings aside) and removes matching .new copies.
 # Local edits still get a .new. Repeat --with-pi or --with-concurrent to upgrade those files too.
 #
 # THE STORE IS CAIRN (https://github.com/scgoetsch/cairn), 0.7.0 or later, and nothing else. This
@@ -315,7 +315,7 @@ if [ "$NEED_REDIRECT" -eq 1 ]; then
 fi
 
 # ------------------------------------------------------------------- files --
-BD_ERA_KEPT=""; STRIPPED_HOOKS=""
+BD_ERA_KEPT=""; STRIPPED_HOOKS=""; CRLF_SEEN=0
 # Only hash differing files. Read raw bytes, not what git in the target would stage (filters). The
 # one exception: a file in which EVERY line ends in CR LF is also looked up with LF, because that is
 # what git's autocrlf makes of our copy. A mix of endings is an edit.
@@ -346,12 +346,12 @@ replace_payload() (  # replace_payload SRC DST MODE
 
 # Can this copy of a pipeline file still run bd? (it reads .claude/store-cli: the session hooks,
 # the pre-commit's bd-memgraph stanza; the first session hooks call bd themselves). A doc or a
-# suite that mentions them runs nothing, nor does a comment.
+# suite that mentions them runs nothing, nor does a comment. A heuristic: it reads lines, not shell.
 bd_era() {  # bd_era RELPATH FILE
   case $1 in *.md|*_test.sh) return 1 ;; esac
-  grep -qE '\.claude/store-cli|bd hooks run|bd-memgraph|dolt-guard\.sh' "$2" 2>/dev/null \
-    || grep -vE '^[[:space:]]*#' "$2" 2>/dev/null \
-       | grep -E '(^|[;&|(])[[:space:]]*bd[[:space:]]+(--json[[:space:]]+)?(prime|export|list|memories|ready)([[:space:]]|$)' >/dev/null
+  local before='(^|[;&|({!]|(^|[[:space:]])(if|elif|then|else|do|while|until|exec|command|env|timeout [0-9]+|[A-Za-z_]+=[^[:space:]]*)[[:space:]])[[:space:]]*'
+  grep -vE '^[[:space:]]*(#|//)' "$2" 2>/dev/null \
+    | grep -E "\.claude/store-cli|bd hooks run|bd-memgraph|dolt-guard\.sh|${before}([^[:space:]]*/)?bd[[:space:]]+(--?[a-z-]+[[:space:]]+)*(prime|export|list|memories|ready|remember|sync)([^[:alnum:]_-]|\$)" >/dev/null
 }
 
 upgrade_file() {  # upgrade_file RELPATH MODE
@@ -386,6 +386,7 @@ install_file() { # install_file <relpath> [mode]
     original=$dst
     case " $STRIPPED_HOOKS " in *" $rel "*) original="$BACKUP/$rel" ;; esac
     if shipped "$rel" "$original"; then
+      ! grep -q $'\r' "$original" || CRLF_SEEN=1
       if [ "$UPGRADE" -eq 1 ]; then
         upgrade_file "$rel" "$mode" && return 0
         ! bd_era "$rel" "$dst" || BD_ERA_KEPT="$BD_ERA_KEPT $rel"    # the old copy is still live
@@ -886,15 +887,30 @@ if [ "$MODE" != dryrun ]; then
     printf '%s\n' "$eaten" | sed 's/^/        /' >&2
   else say "no installed file is gitignored here"; fi
 fi
-# The store reaches a clone only through its four exports. The .cairn/.gitignore of a cairn before
-# 0.7.0 ignores them, and a newer cairn writes its own only where there is none.
+# The store reaches a clone only through config.json and its four exports. The .cairn/.gitignore of a
+# cairn before 0.7.0 ignores the exports, and a newer cairn writes its own only where there is none.
+# memories.jsonl alone may be left out on purpose (tools/refresh-beads-exports.sh).
 if [ -f "$TARGET/.cairn/config.json" ]; then
-  eaten=$(cd "$TARGET" && for f in issues.jsonl memories.jsonl allocator.json events.jsonl; do
-    git check-ignore -q ".cairn/$f" && printf ' %s' "$f"; done)
-  if [ -n "$eaten" ]; then
-    warn "store export(s) GITIGNORED:$eaten — they will not reach any clone, and \`cairn sync\` there has nothing to build from. The rule: $(cd "$TARGET" && git check-ignore -v ".cairn/${eaten##* }" | cut -f1)"
-    say "    in .cairn/.gitignore, re-include them:  printf '!%s\\n'$eaten >> .cairn/.gitignore"
+  eaten=""; rules=""; own=1
+  for f in config.json issues.jsonl memories.jsonl allocator.json events.jsonl; do
+    git -C "$TARGET" check-ignore -q ".cairn/$f" || continue      # -v alone also reports a !rule that re-includes
+    rule=$(git -C "$TARGET" check-ignore -v ".cairn/$f")
+    eaten="$eaten $f"; rules="$rules        $rule"$'\n'
+    case $rule in .cairn/.gitignore:*) ;; *) own=0 ;; esac
+  done
+  if [ -n "$eaten" ] && [ "$eaten" != " memories.jsonl" ]; then
+    warn "store file(s) GITIGNORED:$eaten — they will not reach any clone, and \`cairn sync\` there needs them. The rules (file:line:pattern):"
+    printf '%s' "$rules"
+    if [ "$own" -eq 1 ]; then      # a rule elsewhere can exclude .cairn/ itself, and then nothing in it is read
+      say "    re-include them (leave out memories.jsonl if your memories do not belong in git):"
+      say "    printf '\\n!%s\\n'$eaten >> $(printf '%q' "$TARGET/.cairn/.gitignore")"
+    else say "    change those rules, or \`git add -f\` the files."; fi
   fi
+fi
+if [ "$CRLF_SEEN" -eq 1 ]; then
+  say "Some copies here had CR LF line endings, with which bash cannot run the scripts. git makes them again at"
+  say "    the next checkout (core.autocrlf, or eol=crlf) unless .gitattributes says otherwise, for example:"
+  say "    .claude/** text=auto eol=lf   (the same for .beads-hooks/** and tools/**)"
 fi
 if [ "$MODE" = dryrun ]; then
   say "dry run — nothing was changed, so nothing to verify."

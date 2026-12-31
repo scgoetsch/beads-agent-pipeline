@@ -391,7 +391,8 @@ which of two cases you have:
   Diff and reconcile it by hand. Copying another tool over this one counts as an edit: the match
   is byte for byte at the **same path**. Only a copy that git turned into CR LF as a whole
   (`core.autocrlf`) still matches; `--upgrade` writes it with LF, like a fresh install, because
-  bash cannot run the scripts with CR LF.
+  bash cannot run the scripts with CR LF. Set `eol=lf` for these files in `.gitattributes`, or the
+  next checkout converts them again.
 
 Either way, `AGENTS.md` stays yours (no `.new`), `.claude/settings.json` is merged with a backup
 when `jq` is available (user hooks survive even on shared events), and `.claude/memory-curation.txt`

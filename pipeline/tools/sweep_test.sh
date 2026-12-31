@@ -113,19 +113,10 @@ if command -v rg >/dev/null; then
   done < <(printf '.\n'
            find . \( -type d \( -name .pixi -o -name .venv -o -name node_modules \) \) -prune -o \
                   -name .git -prune -exec dirname {} \; 2>/dev/null | sort | grep -v '^\.$')
-  # THE DENOMINATOR IS ASSERTED BEFORE THE RATIO IS TRUSTED. A corpus measure that silently
-  # returned ~0 would satisfy any ratio trivially -- a guard weaker than the check it gates,
-  # one level down. Here it decides whether there is anything to measure at all: a repo with
-  # no gitignored nested repos has no hazard, and that is a SKIP, never a quiet pass -- also when
-  # the repo is large itself (one with 1,163 files of its own and nothing nested failed here).
-  # "<5%" was a count in disguise: a root repo that grew four subtrees moved the share to 13%
-  # while the hazard -- the gitignored nested repos hold MOST of the corpus -- was unchanged.
-  # Report that, and nothing finer.
-  if (( corpus > 1000 && root_visible * 2 < corpus )); then
-    chk "rg at root sees less than half of the corpus" 1 1
-  else
-    skipc "nested repos do not hold most of the files here (rg at root sees $root_visible of $corpus)"
-  fi
+  # A measurement, not a check: whether nested repos hold most of the files is a fact about the
+  # tree this is installed into, not about sweep.sh, and it changes as the tree grows. It was a
+  # check twice ("< 100 files", then "less than half") and went red both times with nothing wrong.
+  printf '  INFO  rg at root sees %d of the %d files in reach\n' "$root_visible" "$corpus"
 else
   skipc "rg absent — cannot demonstrate the gitignore-aware front end"
 fi

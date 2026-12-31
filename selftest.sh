@@ -774,7 +774,7 @@ grep -q "$tool.*upgrade" "$U/preview" && ! grep -q 'nothing to do' "$U/preview" 
   && ok "a preview of upgrades alone counts them" || bad "a preview of upgrades alone counts them"
 # An upgrade that fails leaves the old hook live: do not advise removing what keeps bd off.
 prime=.claude/bd-prime-hook.sh; mkdir -p "$U/bin"; real_mktemp=$(command -v mktemp)
-printf '#!/usr/bin/env bash\n# reads .claude/store-cli\n' > "$project/$prime"; cp -f "$project/$prime" "$U/old-prime"
+printf '#!/usr/bin/env bash\ncat .claude/store-cli\n' > "$project/$prime"; cp -f "$project/$prime" "$U/old-prime"
 python3 -I -c 'import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest() + "  " + sys.argv[2])' \
   "$project/$prime" "$prime" | tr -d '\r' >> "$snap/shipped.sha256"
 printf 'cairn\n' > "$project/.claude/store-cli"
@@ -789,34 +789,41 @@ grep -q "still live:.*$prime" "$U/failed" && ! grep -q 'nothing runs them now' "
 # What git's autocrlf makes of our copy is still unedited; a mix of endings is an edit.
 crlf() { python3 -I -c 'import sys; p=sys.argv[1]; d=open(p,"rb").read(); open(p,"wb").write(d.replace(b"\n", b"\r\n"))' "$1"; }
 cp -f "$U/mine" "$project/$tool"; crlf "$project/$tool"; cp -f "$SRC/pipeline/$prime" "$project/$prime"; crlf "$project/$prime"
-printf 'one\r\ntwo\n' > "$project/tools/sweep_test.sh"
+mixed=tools/new-worktree.sh; awk 'NR==1{printf "%s\r\n",$0;next}{print}' "$SRC/pipeline/$mixed" > "$U/mixed"; cp -f "$U/mixed" "$project/$mixed"
 "$snap/install.sh" "$project" >"$U/crlf-plain" 2>&1
 grep -q "$tool DIFFERS.*unedited but with CR LF.*--upgrade" "$U/crlf-plain" && ok "a CR LF copy is named as unedited" || bad "a CR LF copy is named as unedited"
 "$snap/install.sh" --upgrade "$project" >"$U/crlf" 2>&1
 cmp -s "$project/$tool" "$SRC/pipeline/$tool" && cmp -s "$project/$prime" "$SRC/pipeline/$prime" \
   && ok "--upgrade replaces CR LF copies, old and current, with LF" || bad "--upgrade replaces CR LF copies, old and current, with LF"
-chk "a mix of line endings is an edit" "$(tr '\r' R < "$project/tools/sweep_test.sh" | tr '\n' N)" "oneRNtwoN"
+cmp -s "$U/mixed" "$project/$mixed" && ! cmp -s "$U/mixed" "$SRC/pipeline/$mixed" && ok "a mix of line endings is an edit" || bad "a mix of line endings is an edit"
+grep -q 'claude/\*\* text=auto eol=lf' "$U/crlf" && ok "  …and .gitattributes is named" || bad "  …and .gitattributes is named"
+cp -f "$SRC/pipeline/$mixed" "$project/$mixed"
 # The first session hooks call bd without reading store-cli; a comment about bd runs nothing.
 printf '#!/usr/bin/env bash\nbd prime --hook-json\n' > "$project/$prime"
-printf '#!/usr/bin/env bash\n# was: bd list\nexit 0\n' > "$project/.claude/bd-stop-hook.sh"
+printf '#!/usr/bin/env bash\nif ! BD_X=1 bd --quiet list; then exit 0; fi\n' > "$project/.claude/bd-prerun-hook.sh"
+printf '#!/usr/bin/env bash\n# was: bd list, .claude/store-cli\nexit 0\n' > "$project/.claude/bd-stop-hook.sh"
 "$snap/install.sh" "$project" >"$U/era" 2>&1
-grep -q "$prime is the bd-era version" "$U/era" && ! grep -q 'bd-stop-hook.sh is the bd-era' "$U/era" \
+grep -q "$prime is the bd-era version" "$U/era" && grep -q 'bd-prerun-hook.sh is the bd-era' "$U/era" && ! grep -q 'bd-stop-hook.sh is the bd-era' "$U/era" \
   && ok "a hook that calls bd is named as bd-era, a comment is not" || bad "a hook that calls bd is named as bd-era, a comment is not"
 # The exports must reach a clone. Run the advice as printed.
 mkdir -p "$project/.cairn"; printf '{}\n' > "$project/.cairn/config.json"
-printf '*\n!.gitignore\n!config.json\n' > "$project/.cairn/.gitignore"
+printf '*\n!.gitignore\n!config.json' > "$project/.cairn/.gitignore"
 "$snap/install.sh" "$project" >"$U/ignored" 2>&1
-grep -q 'export(s) GITIGNORED: issues.jsonl memories.jsonl allocator.json events.jsonl' "$U/ignored" \
+grep -q 'store file(s) GITIGNORED: issues.jsonl memories.jsonl allocator.json events.jsonl' "$U/ignored" \
   && ok "ignored store exports are named" || bad "ignored store exports are named"
-advice=$(sed -n 's/.*re-include them:  //p' "$U/ignored"); (cd "$project" && bash -c "$advice")
+advice=$(sed -n '/re-include them/{n;p;}' "$U/ignored"); (cd "$U" && bash -c "$advice")     # from another directory
 "$snap/install.sh" "$project" >"$U/ignored2" 2>&1
-grep -q 'export(s) GITIGNORED' "$U/ignored2" && bad "the printed command re-includes them" || ok "the printed command re-includes them"
+! grep -q 'GITIGNORED:' "$U/ignored2" && ! git -C "$project" check-ignore -q .cairn/config.json && git -C "$project" check-ignore -q .cairn/cairn.db \
+  && ok "the printed command re-includes them, and only them" || bad "the printed command re-includes them, and only them"
+printf '.cairn/\n' > "$project/.gitignore"; "$snap/install.sh" "$project" >"$U/ignored3" 2>&1; rm -f "$project/.gitignore"
+grep -q 'GITIGNORED: config.json' "$U/ignored3" && grep -q 'change those rules' "$U/ignored3" && ! grep -q 're-include them' "$U/ignored3" \
+  && ok "a rule outside .cairn/ gets no command that cannot work" || bad "a rule outside .cairn/ gets no command that cannot work"
 # agent_docs_test: a nested clone that is not ours, and the exit code.
 mkdir -p "$project/theirs"; printf 'See `docs/ops/none.md`.\n' > "$project/theirs/CLAUDE.md"
 docs() { (cd "$project" && ./tools/agent_docs_test.sh) >"$U/docs" 2>&1; }
 docs; chk "agent_docs_test exits 1 on a broken nested pointer" "$?" 1
 grep -q 'FAIL T7' "$U/docs" && grep -q 'FAIL T8' "$U/docs" && ok "  …naming T7 and T8" || bad "  …naming T7 and T8"
-printf "NESTED_SKIP='theirs'\n" > "$project/tools/agent_docs_test.conf"; docs
+printf "NESTED_SKIP='theirs'\n" > "$project/tools/agent_docs_test.conf"; docs; chk "  …and exits 0 once that is left out" "$?" 0
 ! grep -q 'FAIL T[78]' "$U/docs" && grep -q 'not checked (NESTED_SKIP): theirs' "$U/docs" \
   && ok "NESTED_SKIP leaves it out and says so" || bad "NESTED_SKIP leaves it out and says so"
 rm -rf "$U"

@@ -49,8 +49,9 @@ ALLOW='^(MEMORY\.md|\.cairn(/.*)?)$'
 # when present), so the test itself stays identical to the shipped one:
 #   ALLOW_EXTRA='word/.*|/mnt/data/.*'      regex alternation appended to the allowlist
 #   ROOTS_EXTRA='hpc/ vendor/'               extra top-level dirs that anchor a token as a path
-#   NESTED_SKIP='vendored-clone'             nested directories whose agent docs are not yours (T7, T8)
-# Keep both SHORT, for the reason above.
+#   NESTED_SKIP='vendored-clone'             nested directories whose agent docs are not yours
+#                                            (T7, T8); separated by spaces
+# Keep them SHORT, for the reason above.
 ALLOW_EXTRA=''; ROOTS_EXTRA=''; NESTED_SKIP=''
 [ -f "$ROOT/tools/agent_docs_test.conf" ] && . "$ROOT/tools/agent_docs_test.conf"
 [ -z "$ALLOW_EXTRA" ] || ALLOW="^(MEMORY\.md|\.cairn(/.*)?|$ALLOW_EXTRA)\$"
@@ -76,8 +77,10 @@ for m in re.finditer(r'`([^`\n]+)`', s):
     # anything with a file extension is checked regardless of where it sits.
     ROOTS = ('tools/', 'docs/', 'scripts/', '.claude/', '.cairn/', '.beads-hooks/') \
             + tuple(d for d in os.environ.get('ROOTS_EXTRA', '').split() if d.endswith('/'))
-    # An extension has a letter in it: `proj-7m8.18` is an issue id and `v0.14.1` a version.
-    has_ext = re.search(r'\.(?=[0-9]*[A-Za-z])[A-Za-z0-9]{1,6}$', t) is not None
+    has_ext = re.search(r'\.[A-Za-z0-9]{1,6}$', t) is not None
+    # Two shapes that only look like a file name: an issue id (`proj-7m8.18`) and a version (`v0.14.1`).
+    if re.fullmatch(r'(?:[A-Za-z][A-Za-z0-9]*-)+[A-Za-z0-9]+(?:\.[0-9]+)+|v?[0-9]+(?:\.[0-9]+)+(?:[a-z]+[0-9]*)?', t):
+        continue
     if not (t.startswith(ROOTS) or has_ext):
         continue
     # A bare token with no directory must still look like a real filename. This drops
@@ -239,7 +242,8 @@ fi
 # And the opposite: what is not a path must not be reported, or the suite is red for good.
 printf 'See `proj-7m8.18` (since `v0.14.1`).\n' > "$TMP/probe3.md"
 U=$(unresolved "$TMP/probe3.md")
-if [ -z "$U" ]; then ok "T9c an issue id or a version is not taken for a path"
+printf 'See `libmissing%s.so.6`.\n' "$$" > "$TMP/probe4.md"
+if [ -z "$U" ] && [ -n "$(unresolved "$TMP/probe4.md")" ]; then ok "T9c an issue id or a version is not taken for a path"
 else bad "T9c an issue id or a version is not taken for a path" "$U"; fi
 
 echo "======================"
