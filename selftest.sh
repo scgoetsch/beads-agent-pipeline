@@ -705,6 +705,26 @@ printf 'second\n' > "$snap/pipeline/$tool"
 git -C "$snap" commit -qam second
 cp -R "$SRC/pipeline/." "$snap/pipeline/"
 python3 -I "$snap/generate-shipped.py" && ok "generated history" || bad "generated history"
+# The check must fail when a version is missing, in a merge that waits for its commit the list must
+# cover both sides, and after a squash the lines of the dropped commits are no error.
+listed() { python3 -I "$snap/generate-shipped.py" --check >/dev/null 2>&1; }
+sg() { git -C "$snap" "$@" >/dev/null 2>&1; }
+listed && ok "the check passes on a full list" || bad "the check passes on a full list"
+cp -f "$snap/shipped.sha256" "$U/list"; sed '1d' "$U/list" > "$snap/shipped.sha256"
+listed && bad "the check fails on a missing version" || ok "the check fails on a missing version"
+cp -f "$U/list" "$snap/shipped.sha256"
+sg add -f . ; sg commit -qm third; base=$(git -C "$snap" rev-parse HEAD)
+sg checkout -q -b feature
+for v in one two; do
+  printf '%s\n' "$v" >> "$snap/pipeline/$tool"; python3 -I "$snap/generate-shipped.py"; sg commit -qam "$v"
+done
+sg checkout -q -b merged "$base"; printf 'x\n' > "$snap/note"; sg add note; sg commit -qm other
+sg merge --no-ff --no-commit feature; cp -f "$U/list" "$snap/shipped.sha256"
+python3 -I "$snap/generate-shipped.py"; sg commit -qam merge
+listed && ok "a list generated during a merge holds after it" || bad "a list generated during a merge holds after it"
+sg checkout -q -b squashed "$base"; sg merge --squash feature; sg commit -qam squash
+listed && ok "a squash leaves the list valid" || bad "a squash leaves the list valid"
+sg checkout -q "$base"
 rm -rf "$snap/.git"
 # Real shipped bytes, but at the wrong path. Neither flag should clobber them.
 cp -f "$project/$tool" "$U/mine"; cp -f "$U/mine" "$project/tools/sweep_test.sh"
@@ -747,6 +767,24 @@ python3 -I -c 'import os, sys; sys.exit(os.stat(sys.argv[1]).st_mode != os.stat(
   "$project/$doc" "$project/docs/ops/hooks-and-portability.md" && ok "fresh doc mode" || bad "fresh doc mode"
 "$snap/install.sh" --upgrade --with-concurrent "$project" >"$U/again" 2>&1
 grep -q 'nothing to do' "$U/again" && ok "second upgrade is a no-op" || bad "second upgrade is a no-op"
+# With everything else current, the preview must not end in "nothing to do".
+cp -f "$U/mine" "$project/$tool"
+"$snap/install.sh" --upgrade --dry-run "$project" >"$U/preview" 2>&1
+grep -q "$tool.*upgrade" "$U/preview" && ! grep -q 'nothing to do' "$U/preview" \
+  && ok "a preview of upgrades alone counts them" || bad "a preview of upgrades alone counts them"
+# An upgrade that fails leaves the old hook live: do not advise removing what keeps bd off.
+prime=.claude/bd-prime-hook.sh; mkdir -p "$U/bin"; real_mktemp=$(command -v mktemp)
+printf '#!/usr/bin/env bash\n# reads .claude/store-cli\n' > "$project/$prime"; cp -f "$project/$prime" "$U/old-prime"
+python3 -I -c 'import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest() + "  " + sys.argv[2])' \
+  "$project/$prime" "$prime" | tr -d '\r' >> "$snap/shipped.sha256"
+printf 'cairn\n' > "$project/.claude/store-cli"
+printf '#!/usr/bin/env bash\ncase "$*" in *bd-prime-hook.sh.tmp*) exit 1 ;; esac\nexec "%s" "$@"\n' "$real_mktemp" > "$U/bin/mktemp"
+chmod 755 "$U/bin/mktemp"
+PATH="$U/bin:$PATH" "$snap/install.sh" --upgrade "$project" >"$U/failed" 2>&1
+cmp -s "$project/$prime" "$U/old-prime" && grep -q "$prime — upgrade failed" "$U/failed" \
+  && ok "a failed upgrade keeps the old file and says so" || bad "a failed upgrade keeps the old file and says so"
+grep -q "still live:.*$prime" "$U/failed" && ! grep -q 'nothing runs them now' "$U/failed" \
+  && ok "…and store-cli is not offered for removal" || bad "…and store-cli is not offered for removal"
 rm -rf "$U"
 
 printf '\n\033[1mRESULT: %d passed, %d failed\033[0m\n\n' "$pass" "$fail"

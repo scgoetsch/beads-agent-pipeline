@@ -386,7 +386,7 @@ which of two cases you have:
 
 - **An older version we shipped, unedited.** `--upgrade` replaces it with the same bytes and mode
   as a fresh install. It removes a leftover `.new` only if that too matches a version shipped at
-  this path. You can skip releases: every commit on this branch counts, not just the tags.
+  this path. You can skip releases: every commit in this branch's history counts, not just the tags.
 - **Edited here.** Even with `--upgrade`, your copy stays and the installer offers ours as `.new`.
   Diff and reconcile it by hand. A change of line endings counts as an edit, as does copying
   another tool over this one: the match is byte for byte at the **same path**.
@@ -397,8 +397,10 @@ is stamped only once.
 
 **Maintainers:** `shipped.sha256` travels with `install.sh`, not into the target. After changing
 `pipeline/`, run `./generate-shipped.py` in a full checkout and commit the result with the change.
-It hashes past revisions and the working payload. `./selftest.sh` checks the list against both;
-in a shallow clone or archive it checks only the versions available there. CI uses full history.
+It hashes past revisions and the working payload. In a merge, run it after resolving the conflicts
+and before the commit; after a rebase, run it again. `./selftest.sh` fails when a version in the
+history or the payload is missing from the list. Extra lines, such as those a squash leaves, are
+fine. A shallow clone or an archive can check only the versions it has. CI uses full history.
 
 ## Moving a repo off bd
 
@@ -445,7 +447,8 @@ The Dolt repository is read from a copy, never in place. A `.beads/` holding bot
    `.beads/issues.jsonl` (the split again), and `--no-verify` would not help, because it does not
    skip `prepare-commit-msg`, which bd also installs.
 7. **Then install the cairn-only pipeline, and commit the store with it.** Use `--upgrade` on
-   this first run to recognise the old `pre-commit` before its bd block is stripped. `install.sh` removes
+   this first run: it recognises the old `pre-commit` from the copy it backs up before stripping bd's
+   block, and a later run does not look at that copy. `install.sh` removes
    bd's managed blocks from every git hook in `.beads-hooks/` in place, bd's harness entries (`bd
    prime` in `.claude/settings.json` and `settings.local.json`, the Codex and Cursor hooks), and
    the `~/.bashrc` block for this repo; writes `.cairn/redirect` in sibling worktrees; backs up

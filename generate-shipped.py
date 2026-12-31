@@ -10,7 +10,9 @@ import sys
 
 
 # These are rendered, linked, merged or stamped, never upgraded as ordinary copies.
-SPECIAL = {"AGENTS.md", "CLAUDE.md", ".claude/settings.json", ".claude/memory-curation.txt"}
+# An empty memory-hot.txt is a setting ("index only"), not an old copy of ours.
+SPECIAL = {"AGENTS.md", "CLAUDE.md", ".claude/settings.json", ".claude/memory-curation.txt",
+           ".claude/memory-hot.txt"}
 MANIFEST = Path("shipped.sha256")
 
 
@@ -21,8 +23,11 @@ def git(*args, data=None):
 def history(paths):
     # The new blob of each change, including the root, both sides of merges and
     # merge resolutions. A rename ships the bytes at a NEW path, not its history.
+    # While a merge waits for its commit, the other side is only in MERGE_HEAD.
+    merging = subprocess.run(["git", "rev-parse", "--verify", "-q", "MERGE_HEAD"],
+                             stdout=subprocess.PIPE).stdout.decode().split()
     changes = git("log", "--full-history", "-m", "--root", "--raw", "--no-renames",
-                  "--no-abbrev", "--format=", "-z", "HEAD", "--", "pipeline/")
+                  "--no-abbrev", "--format=", "-z", "HEAD", *merging, "--", "pipeline/")
     fields = iter(changes.split(b"\0"))
     blobs = {}
     for meta in fields:
@@ -69,12 +74,10 @@ def main():
         return
 
     actual = MANIFEST.read_bytes() if MANIFEST.is_file() else b""
-    if full:
-        current = expected == actual
-    else:
+    if not full:
         print("No full git history: checking only the versions available here.")
-        current = set(expected.splitlines()) <= set(actual.splitlines())
-    if not current:
+    # Lines beyond the history are fine: a squash or an amend drops commits whose bytes were ours too.
+    if not set(expected.splitlines()) <= set(actual.splitlines()):
         sys.exit("shipped.sha256 is out of date; run ./generate-shipped.py in a full checkout")
 
 

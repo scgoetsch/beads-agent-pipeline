@@ -341,10 +341,18 @@ replace_payload() (  # replace_payload SRC DST MODE
   cp -f "$1" "$tmp/file" && { [ -z "$3" ] || chmod "$3" "$tmp/file"; } && mv -f "$tmp/file" "$2"
 )
 
+# Can this copy of a pipeline file still run bd? (it reads .claude/store-cli: the session hooks,
+# the pre-commit's bd-memgraph stanza). A doc or a suite that mentions them runs nothing.
+bd_era() {  # bd_era RELPATH FILE
+  case $1 in *.md|*_test.sh) return 1 ;; esac
+  grep -qE '\.claude/store-cli|bd hooks run|bd-memgraph|dolt-guard\.sh' "$2" 2>/dev/null
+}
+
 upgrade_file() {  # upgrade_file RELPATH MODE
   local rel=$1 dst="$TARGET/$1"
   if [ "$MODE" = dryrun ]; then
     printf '  \033[36m[dry-run]\033[0m %s — upgrade from an unedited shipped version\n' "$rel"
+    changed=$((changed+1))
   else
     replace_payload "$PAYLOAD/$rel" "$dst" "$2" || { warn "$rel — upgrade failed"; return 1; }
     did "$rel — upgraded from an unedited shipped version"
@@ -372,7 +380,11 @@ install_file() { # install_file <relpath> [mode]
     original=$dst
     case " $STRIPPED_HOOKS " in *" $rel "*) original="$BACKUP/$rel" ;; esac
     if shipped "$rel" "$original"; then
-      if [ "$UPGRADE" -eq 1 ]; then upgrade_file "$rel" "$mode"; return; fi
+      if [ "$UPGRADE" -eq 1 ]; then
+        upgrade_file "$rel" "$mode" && return 0
+        ! bd_era "$rel" "$dst" || BD_ERA_KEPT="$BD_ERA_KEPT $rel"    # the old copy is still live
+        return 1
+      fi
       reason="an older version we shipped, unedited (re-run with --upgrade)"
       [ "$original" = "$dst" ] || reason="an older version we shipped, unedited before bd cleanup (now stripped; --upgrade needs the original)"
     fi
@@ -385,14 +397,11 @@ install_file() { # install_file <relpath> [mode]
       warn "$rel DIFFERS — $reason; yours kept, ours written to $rel.new"
       say "    compare: diff \"$dst\" \"$dst.new\""
     fi
-    # A bd-era copy of a pipeline file is not merely different: it reads .claude/store-cli and can
-    # still run bd (the session hooks, the pre-commit's bd-memgraph stanza). Say that by name.
-    case $rel in *.md|*_test.sh) ;; *)    # a doc or a suite that mentions them runs nothing
-    if grep -qE '\.claude/store-cli|bd hooks run|bd-memgraph|dolt-guard\.sh' "$dst" 2>/dev/null; then
+    # A bd-era copy of a pipeline file is not merely different: it can still run bd. Say that by name.
+    if bd_era "$rel" "$dst"; then
       warn "$rel is the bd-era version and can still run bd — adopt ours unless you know why not:  mv -f \"$dst.new\" \"$dst\""
       BD_ERA_KEPT="$BD_ERA_KEPT $rel"
     fi
-    esac
     return 0
   fi
   run mkdir -p "$(dirname "$dst")"
