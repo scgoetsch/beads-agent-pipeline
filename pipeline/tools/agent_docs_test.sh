@@ -49,8 +49,9 @@ ALLOW='^(MEMORY\.md|\.cairn(/.*)?)$'
 # when present), so the test itself stays identical to the shipped one:
 #   ALLOW_EXTRA='word/.*|/mnt/data/.*'      regex alternation appended to the allowlist
 #   ROOTS_EXTRA='hpc/ vendor/'               extra top-level dirs that anchor a token as a path
+#   NESTED_SKIP='vendored-clone'             nested directories whose agent docs are not yours (T7, T8)
 # Keep both SHORT, for the reason above.
-ALLOW_EXTRA=''; ROOTS_EXTRA=''
+ALLOW_EXTRA=''; ROOTS_EXTRA=''; NESTED_SKIP=''
 [ -f "$ROOT/tools/agent_docs_test.conf" ] && . "$ROOT/tools/agent_docs_test.conf"
 [ -z "$ALLOW_EXTRA" ] || ALLOW="^(MEMORY\.md|\.cairn(/.*)?|$ALLOW_EXTRA)\$"
 export ROOTS_EXTRA
@@ -75,7 +76,8 @@ for m in re.finditer(r'`([^`\n]+)`', s):
     # anything with a file extension is checked regardless of where it sits.
     ROOTS = ('tools/', 'docs/', 'scripts/', '.claude/', '.cairn/', '.beads-hooks/') \
             + tuple(d for d in os.environ.get('ROOTS_EXTRA', '').split() if d.endswith('/'))
-    has_ext = re.search(r'\.[A-Za-z0-9]{1,6}$', t) is not None
+    # An extension has a letter in it: `proj-7m8.18` is an issue id and `v0.14.1` a version.
+    has_ext = re.search(r'\.(?=[0-9]*[A-Za-z])[A-Za-z0-9]{1,6}$', t) is not None
     if not (t.startswith(ROOTS) or has_ext):
         continue
     # A bare token with no directory must still look like a real filename. This drops
@@ -183,10 +185,12 @@ else ok "T6  no unfilled template placeholder"; fi
 # A nested project directory may carry its own CLAUDE.md. Those never load at session start,
 # so they are not a payload problem — but they are the FIRST thing an agent reads once it
 # enters that subtree, so a rotted pointer there is just as expensive.
+skipped() { case " $NESTED_SKIP " in *" $1 "*) return 0 ;; esac; return 1; }
 NEST_FAIL=""
 for nd in */CLAUDE.md; do
   [ -e "$nd" ] || continue
   d=$(dirname "$nd")
+  skipped "$d" && continue
   U=$(unresolved "$nd" "$ROOT/$d")
   [ -n "$U" ] && NEST_FAIL="$NEST_FAIL $nd:[$(echo "$U" | tr '\n' ' ')]"
 done
@@ -202,6 +206,7 @@ NAME_FAIL=""
 for nd in */CLAUDE.md; do
   [ -e "$nd" ] || continue
   d=$(dirname "$nd")
+  skipped "$d" && continue
   if [ ! -f "$d/AGENTS.md" ]; then NAME_FAIL="$NAME_FAIL $d(no AGENTS.md)"; continue; fi
   a=$(readlink -f "$d/CLAUDE.md"); b=$(readlink -f "$d/AGENTS.md")
   [ "$a" = "$b" ] || NAME_FAIL="$NAME_FAIL $d(diverged)"
@@ -231,6 +236,13 @@ else
       "a missing anchored path resolved against an unrelated file — T2 above cannot be trusted"
 fi
 
+# And the opposite: what is not a path must not be reported, or the suite is red for good.
+printf 'See `proj-7m8.18` (since `v0.14.1`).\n' > "$TMP/probe3.md"
+U=$(unresolved "$TMP/probe3.md")
+if [ -z "$U" ]; then ok "T9c an issue id or a version is not taken for a path"
+else bad "T9c an issue id or a version is not taken for a path" "$U"; fi
+
 echo "======================"
+[ -z "$NESTED_SKIP" ] || echo "not checked (NESTED_SKIP): $NESTED_SKIP"
 echo "pass $PASS  fail $FAIL"
 [ $FAIL -eq 0 ] || exit 1

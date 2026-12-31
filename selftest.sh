@@ -785,6 +785,40 @@ cmp -s "$project/$prime" "$U/old-prime" && grep -q "$prime — upgrade failed" "
   && ok "a failed upgrade keeps the old file and says so" || bad "a failed upgrade keeps the old file and says so"
 grep -q "still live:.*$prime" "$U/failed" && ! grep -q 'nothing runs them now' "$U/failed" \
   && ok "…and store-cli is not offered for removal" || bad "…and store-cli is not offered for removal"
+"$snap/install.sh" --upgrade "$project" >/dev/null 2>&1
+# What git's autocrlf makes of our copy is still unedited; a mix of endings is an edit.
+crlf() { python3 -I -c 'import sys; p=sys.argv[1]; d=open(p,"rb").read(); open(p,"wb").write(d.replace(b"\n", b"\r\n"))' "$1"; }
+cp -f "$U/mine" "$project/$tool"; crlf "$project/$tool"; cp -f "$SRC/pipeline/$prime" "$project/$prime"; crlf "$project/$prime"
+printf 'one\r\ntwo\n' > "$project/tools/sweep_test.sh"
+"$snap/install.sh" "$project" >"$U/crlf-plain" 2>&1
+grep -q "$tool DIFFERS.*unedited but with CR LF.*--upgrade" "$U/crlf-plain" && ok "a CR LF copy is named as unedited" || bad "a CR LF copy is named as unedited"
+"$snap/install.sh" --upgrade "$project" >"$U/crlf" 2>&1
+cmp -s "$project/$tool" "$SRC/pipeline/$tool" && cmp -s "$project/$prime" "$SRC/pipeline/$prime" \
+  && ok "--upgrade replaces CR LF copies, old and current, with LF" || bad "--upgrade replaces CR LF copies, old and current, with LF"
+chk "a mix of line endings is an edit" "$(tr '\r' R < "$project/tools/sweep_test.sh" | tr '\n' N)" "oneRNtwoN"
+# The first session hooks call bd without reading store-cli; a comment about bd runs nothing.
+printf '#!/usr/bin/env bash\nbd prime --hook-json\n' > "$project/$prime"
+printf '#!/usr/bin/env bash\n# was: bd list\nexit 0\n' > "$project/.claude/bd-stop-hook.sh"
+"$snap/install.sh" "$project" >"$U/era" 2>&1
+grep -q "$prime is the bd-era version" "$U/era" && ! grep -q 'bd-stop-hook.sh is the bd-era' "$U/era" \
+  && ok "a hook that calls bd is named as bd-era, a comment is not" || bad "a hook that calls bd is named as bd-era, a comment is not"
+# The exports must reach a clone. Run the advice as printed.
+mkdir -p "$project/.cairn"; printf '{}\n' > "$project/.cairn/config.json"
+printf '*\n!.gitignore\n!config.json\n' > "$project/.cairn/.gitignore"
+"$snap/install.sh" "$project" >"$U/ignored" 2>&1
+grep -q 'export(s) GITIGNORED: issues.jsonl memories.jsonl allocator.json events.jsonl' "$U/ignored" \
+  && ok "ignored store exports are named" || bad "ignored store exports are named"
+advice=$(sed -n 's/.*re-include them:  //p' "$U/ignored"); (cd "$project" && bash -c "$advice")
+"$snap/install.sh" "$project" >"$U/ignored2" 2>&1
+grep -q 'export(s) GITIGNORED' "$U/ignored2" && bad "the printed command re-includes them" || ok "the printed command re-includes them"
+# agent_docs_test: a nested clone that is not ours, and the exit code.
+mkdir -p "$project/theirs"; printf 'See `docs/ops/none.md`.\n' > "$project/theirs/CLAUDE.md"
+docs() { (cd "$project" && ./tools/agent_docs_test.sh) >"$U/docs" 2>&1; }
+docs; chk "agent_docs_test exits 1 on a broken nested pointer" "$?" 1
+grep -q 'FAIL T7' "$U/docs" && grep -q 'FAIL T8' "$U/docs" && ok "  …naming T7 and T8" || bad "  …naming T7 and T8"
+printf "NESTED_SKIP='theirs'\n" > "$project/tools/agent_docs_test.conf"; docs
+! grep -q 'FAIL T[78]' "$U/docs" && grep -q 'not checked (NESTED_SKIP): theirs' "$U/docs" \
+  && ok "NESTED_SKIP leaves it out and says so" || bad "NESTED_SKIP leaves it out and says so"
 rm -rf "$U"
 
 printf '\n\033[1mRESULT: %d passed, %d failed\033[0m\n\n' "$pass" "$fail"

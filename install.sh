@@ -316,19 +316,22 @@ fi
 
 # ------------------------------------------------------------------- files --
 BD_ERA_KEPT=""; STRIPPED_HOOKS=""
-# Only hash differing files. Read raw bytes, not what git in the target would stage (filters,
-# autocrlf). The list travels with the installer, even in a git archive without any history.
+# Only hash differing files. Read raw bytes, not what git in the target would stage (filters). The
+# one exception: a file in which EVERY line ends in CR LF is also looked up with LF, because that is
+# what git's autocrlf makes of our copy. A mix of endings is an edit.
+# The list travels with the installer, even in a git archive without any history.
 shipped() {  # shipped RELPATH FILE (also used for RELPATH.new)
   [ -f "$2" ] && [ ! -L "$2" ] || return 1
   python3 -I - "$SRC/shipped.sha256" "$1" "$2" <<'PY'
 import hashlib, sys
 manifest, rel, path = sys.argv[1:]
-digest = hashlib.sha256()
 with open(path, "rb") as f:
-    for chunk in iter(lambda: f.read(65536), b""):
-        digest.update(chunk)
+    data = f.read()
+found = {f"{hashlib.sha256(data).hexdigest()}  {rel}\n"}
+if data.count(b"\r\n") == data.count(b"\n") > 0:
+    found.add(f"{hashlib.sha256(data.replace(b'\r\n', b'\n')).hexdigest()}  {rel}\n")
 with open(manifest, encoding="utf-8") as versions:
-    sys.exit(0 if f"{digest.hexdigest()}  {rel}\n" in versions else 1)
+    sys.exit(0 if not found.isdisjoint(versions) else 1)
 PY
 }
 
@@ -342,10 +345,13 @@ replace_payload() (  # replace_payload SRC DST MODE
 )
 
 # Can this copy of a pipeline file still run bd? (it reads .claude/store-cli: the session hooks,
-# the pre-commit's bd-memgraph stanza). A doc or a suite that mentions them runs nothing.
+# the pre-commit's bd-memgraph stanza; the first session hooks call bd themselves). A doc or a
+# suite that mentions them runs nothing, nor does a comment.
 bd_era() {  # bd_era RELPATH FILE
   case $1 in *.md|*_test.sh) return 1 ;; esac
-  grep -qE '\.claude/store-cli|bd hooks run|bd-memgraph|dolt-guard\.sh' "$2" 2>/dev/null
+  grep -qE '\.claude/store-cli|bd hooks run|bd-memgraph|dolt-guard\.sh' "$2" 2>/dev/null \
+    || grep -vE '^[[:space:]]*#' "$2" 2>/dev/null \
+       | grep -E '(^|[;&|(])[[:space:]]*bd[[:space:]]+(--json[[:space:]]+)?(prime|export|list|memories|ready)([[:space:]]|$)' >/dev/null
 }
 
 upgrade_file() {  # upgrade_file RELPATH MODE
@@ -386,6 +392,7 @@ install_file() { # install_file <relpath> [mode]
         return 1
       fi
       reason="an older version we shipped, unedited (re-run with --upgrade)"
+      ! grep -q $'\r' "$original" || reason="a version we shipped, unedited but with CR LF line endings (re-run with --upgrade)"
       [ "$original" = "$dst" ] || reason="an older version we shipped, unedited before bd cleanup (now stripped; --upgrade needs the original)"
     fi
     if [ -L "$dst.new" ] || { [ -e "$dst.new" ] && [ ! -f "$dst.new" ]; }; then
@@ -878,6 +885,16 @@ if [ "$MODE" != dryrun ]; then
     warn "installed file(s) GITIGNORED in this repo — they will not reach any clone; add a \`!path\` re-include:"
     printf '%s\n' "$eaten" | sed 's/^/        /' >&2
   else say "no installed file is gitignored here"; fi
+fi
+# The store reaches a clone only through its four exports. The .cairn/.gitignore of a cairn before
+# 0.7.0 ignores them, and a newer cairn writes its own only where there is none.
+if [ -f "$TARGET/.cairn/config.json" ]; then
+  eaten=$(cd "$TARGET" && for f in issues.jsonl memories.jsonl allocator.json events.jsonl; do
+    git check-ignore -q ".cairn/$f" && printf ' %s' "$f"; done)
+  if [ -n "$eaten" ]; then
+    warn "store export(s) GITIGNORED:$eaten — they will not reach any clone, and \`cairn sync\` there has nothing to build from. The rule: $(cd "$TARGET" && git check-ignore -v ".cairn/${eaten##* }" | cut -f1)"
+    say "    in .cairn/.gitignore, re-include them:  printf '!%s\\n'$eaten >> .cairn/.gitignore"
+  fi
 fi
 if [ "$MODE" = dryrun ]; then
   say "dry run — nothing was changed, so nothing to verify."

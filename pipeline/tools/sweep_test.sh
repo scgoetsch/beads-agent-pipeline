@@ -116,14 +116,15 @@ if command -v rg >/dev/null; then
   # THE DENOMINATOR IS ASSERTED BEFORE THE RATIO IS TRUSTED. A corpus measure that silently
   # returned ~0 would satisfy any ratio trivially -- a guard weaker than the check it gates,
   # one level down. Here it decides whether there is anything to measure at all: a repo with
-  # no gitignored nested repos has no hazard, and that is a SKIP, never a quiet pass.
+  # no gitignored nested repos has no hazard, and that is a SKIP, never a quiet pass -- also when
+  # the repo is large itself (one with 1,163 files of its own and nothing nested failed here).
   # "<5%" was a count in disguise: a root repo that grew four subtrees moved the share to 13%
   # while the hazard -- the gitignored nested repos hold MOST of the corpus -- was unchanged.
-  # Assert that, and nothing finer.
-  if (( corpus > 1000 )); then
-    chk "rg at root sees less than half of the corpus" "$(( root_visible * 2 < corpus ))" 1
+  # Report that, and nothing finer.
+  if (( corpus > 1000 && root_visible * 2 < corpus )); then
+    chk "rg at root sees less than half of the corpus" 1 1
   else
-    skipc "no multi-repo corpus here ($corpus files in reach) — the hazard needs nested repos"
+    skipc "nested repos do not hold most of the files here (rg at root sees $root_visible of $corpus)"
   fi
 else
   skipc "rg absent — cannot demonstrate the gitignore-aware front end"

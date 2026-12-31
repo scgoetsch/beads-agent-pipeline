@@ -388,8 +388,10 @@ which of two cases you have:
   as a fresh install. It removes a leftover `.new` only if that too matches a version shipped at
   this path. You can skip releases: every commit in this branch's history counts, not just the tags.
 - **Edited here.** Even with `--upgrade`, your copy stays and the installer offers ours as `.new`.
-  Diff and reconcile it by hand. A change of line endings counts as an edit, as does copying
-  another tool over this one: the match is byte for byte at the **same path**.
+  Diff and reconcile it by hand. Copying another tool over this one counts as an edit: the match
+  is byte for byte at the **same path**. Only a copy that git turned into CR LF as a whole
+  (`core.autocrlf`) still matches; `--upgrade` writes it with LF, like a fresh install, because
+  bash cannot run the scripts with CR LF.
 
 Either way, `AGENTS.md` stays yours (no `.new`), `.claude/settings.json` is merged with a backup
 when `jq` is available (user hooks survive even on shared events), and `.claude/memory-curation.txt`
