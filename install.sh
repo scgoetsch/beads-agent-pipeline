@@ -335,6 +335,8 @@ with open(manifest, encoding="utf-8") as versions:
 PY
 }
 
+has_cr() { [ "$(tr -dc '\r' < "$1" | wc -c)" -gt 0 ]; }    # Git Bash's grep drops the CR before it looks
+
 # Copy to a fresh name on the same filesystem, then rename. cp onto an existing file keeps
 # its old mode (wrong even for docs) and would also overwrite any other hard link to it.
 replace_payload() (  # replace_payload SRC DST MODE
@@ -386,14 +388,14 @@ install_file() { # install_file <relpath> [mode]
     original=$dst
     case " $STRIPPED_HOOKS " in *" $rel "*) original="$BACKUP/$rel" ;; esac
     if shipped "$rel" "$original"; then
-      ! grep -q $'\r' "$original" || CRLF_SEEN=1
+      ! has_cr "$original" || CRLF_SEEN=1
       if [ "$UPGRADE" -eq 1 ]; then
         upgrade_file "$rel" "$mode" && return 0
         ! bd_era "$rel" "$dst" || BD_ERA_KEPT="$BD_ERA_KEPT $rel"    # the old copy is still live
         return 1
       fi
       reason="an older version we shipped, unedited (re-run with --upgrade)"
-      ! grep -q $'\r' "$original" || reason="a version we shipped, unedited but with CR LF line endings (re-run with --upgrade)"
+      ! has_cr "$original" || reason="a version we shipped, unedited but with CR LF line endings (re-run with --upgrade)"
       [ "$original" = "$dst" ] || reason="an older version we shipped, unedited before bd cleanup (now stripped; --upgrade needs the original)"
     fi
     if [ -L "$dst.new" ] || { [ -e "$dst.new" ] && [ ! -f "$dst.new" ]; }; then
