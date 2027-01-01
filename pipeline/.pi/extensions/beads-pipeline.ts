@@ -1,7 +1,7 @@
 // Pi adapter for beads-agent-pipeline. Claude Code keeps its own .claude/settings.json hooks;
 // this extension reuses their scripts rather than reimplementing their policies in TypeScript.
 // This file is project-local and loads ONLY after Pi grants project trust.
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -31,6 +31,20 @@ function sessionKey(ctx: NoticeContext): string {
     if (typeof id === "string" && id) return `pi-${id}`;
   } catch { /* fall through */ }
   return RUNTIME_KEY;
+}
+
+// The name cairn stamps on this session's writes, in the form bd-prime-hook.sh gives Claude Code:
+// <git user.name>/pi/<8 chars>. cairn refuses a claim without one. Pi's shell tool, `!` commands and
+// the hook scripts all start from process.env, so one assignment gives them the same name. It
+// replaces an inherited value, which names the session that started Pi. BD_PRIME_SESSION_ACTOR=0
+// opts out. The LAST 8 characters: Pi's ids are UUIDv7, whose first 8 are a clock that two sessions
+// started within about a minute share.
+function setActor(ctx: NoticeContext): void {
+  if (process.env.BD_PRIME_SESSION_ACTOR === "0") return;
+  const git = spawnSync("git", ["-C", root, "config", "user.name"], { encoding: "utf8", timeout: 5_000 });
+  const who = (git.stdout || "").trim() || process.env.USER || process.env.USERNAME || "unknown";
+  const id = sessionKey(ctx).replace(/[^A-Za-z0-9]/g, "").slice(-8);
+  process.env.BEADS_ACTOR = `${who}/pi/${id}`;
 }
 
 function inProject(cwd: string): boolean {
@@ -144,12 +158,45 @@ export default function beadsPipeline(pi: ExtensionAPI) {
     }
   }
 
-  pi.on("session_start", async (_event, ctx) => { await refresh(ctx); });
+  // Related work and memories for this moment, from the script Claude Code uses. It only ever adds
+  // context, and keeps its own once-per-session record. One at a time: parallel tool calls would
+  // otherwise read that record before either had written it, and show the same memory twice.
+  let cueQueue: Promise<unknown> = Promise.resolve();
+  let cueFaultShown = false;
+  function cue(payload: Record<string, unknown>, ctx: NoticeContext): Promise<string> {
+    const run = async (): Promise<string> => {
+      try {
+        if (!inProject(ctx.cwd)) return "";
+        const result = await runScript(".claude/bd-cue-hook.sh", JSON.stringify({ ...payload, session_id: sessionKey(ctx) }));
+        if (result.fault || result.code !== 0) {
+          if (!cueFaultShown) notice(ctx, `${PREFIX} bd-cue-hook.sh: ${result.fault || `exit ${result.code}`}; memories are not shown when they apply.`);
+          cueFaultShown = true;
+          return "";
+        }
+        const out = result.stdout.trim();
+        if (!out || payload.hook_event_name === "UserPromptSubmit") return out;
+        const text = JSON.parse(out)?.hookSpecificOutput?.additionalContext;
+        return typeof text === "string" ? text : "";
+      } catch { return ""; }
+    };
+    const next = cueQueue.then(run);
+    cueQueue = next;
+    return next;
+  }
+
+  pi.on("session_start", async (_event, ctx) => {
+    if (inProject(ctx.cwd)) setActor(ctx);
+    await refresh(ctx);
+  });
   pi.on("session_before_compact", async (_event, ctx) => { await refresh(ctx); });
-  pi.on("before_agent_start", (event) => {
+  pi.on("before_agent_start", async (event, ctx) => {
     // Pi rebuilds system-prompt sections for each run, including after compaction. The store is
     // NOT called here: use the cache from session_start (or the last session_before_compact).
     event.systemPromptOptions.sections.beads_pipeline = prime;
+    const prompt = (event as { prompt?: unknown }).prompt;
+    if (typeof prompt !== "string" || !prompt) return;
+    const text = await cue({ hook_event_name: "UserPromptSubmit", prompt }, ctx);
+    if (text) return { message: { customType: "beads-pipeline-cue", content: text, display: true } };
   });
   pi.on("tool_call", async (event, ctx) => {
     if (event.toolName !== "bash") return;
@@ -157,6 +204,33 @@ export default function beadsPipeline(pi: ExtensionAPI) {
     if (typeof command !== "string") return;
     const reason = await gate(command, ctx);
     if (reason) return { block: true, reason };
+  });
+  // Cues go out with the result, which is when Claude Code's model sees them too; a tool_call
+  // handler can only block. A blocked command has no result, so it does not use up its memory.
+  pi.on("tool_result", async (event, ctx) => {
+    const input = (event.input ?? {}) as { command?: unknown; path?: unknown };
+    const found: string[] = [];
+    if (event.toolName === "bash" && typeof input.command === "string") {
+      const call = { tool_name: "Bash", tool_input: { command: input.command } };
+      found.push(await cue({ ...call, hook_event_name: "PreToolUse" }, ctx));
+      if (/--claim\b|in_progress\b/.test(input.command)) {
+        const response = event.content.map((part) => part.type === "text" ? part.text : "").join("\n").slice(0, 20_000);
+        found.push(await cue({ ...call, hook_event_name: "PostToolUse", tool_response: response }, ctx));
+      }
+    } else if ((event.toolName === "edit" || event.toolName === "write") && typeof input.path === "string") {
+      found.push(await cue({ tool_name: event.toolName === "edit" ? "Edit" : "Write",
+        tool_input: { file_path: resolve(ctx.cwd, input.path) }, hook_event_name: "PreToolUse" }, ctx));
+    }
+    const text = found.filter(Boolean).join("\n");
+    if (!text) return;
+    if ((event as { parentToolCallId?: string }).parentToolCallId) {
+      // Another tool made this call and reads the result: leave that alone, tell the model apart.
+      pi.sendMessage({ customType: "beads-pipeline-cue", content: text, display: true }, { deliverAs: "steer" });
+      return;
+    }
+    const structuredContent = (event as { structuredContent?: unknown }).structuredContent;
+    return { content: [...event.content, { type: "text" as const, text }],
+      ...(structuredContent === undefined ? {} : { structuredContent }) };
   });
   pi.on("user_bash", async (event, ctx) => {
     const reason = await gate(event.command, ctx);

@@ -17,7 +17,7 @@ cp -f .pi/extensions/beads-pipeline.ts "$T/ws/.pi/extensions/beads-pipeline.ts"
 # Count actual child invocations, so a stubbed factory that claims it primed without running
 # the script cannot pass. These are never the scripts of the user's live project.
 for pair in '.claude/bd-prime-hook.sh:prime' '.claude/bd-prerun-hook.sh:gate' \
-            '.claude/bd-stop-hook.sh:stop'; do
+            '.claude/bd-stop-hook.sh:stop' '.claude/bd-cue-hook.sh:cue'; do
   f=${pair%%:*}; name=${pair#*:}
   printf '#!/usr/bin/env bash\nprintf "%%s\\n" %q >> "$BAP_TEST_ROOT/%s.calls"\n' "$name" "$name" > "$T/ws/$f"
 done
@@ -33,7 +33,16 @@ printf '%s\n' 'IFS= read -r payload || :' 'printf "%s\n" "$payload" >> "$BAP_TES
 printf '%s\n' 'IFS= read -r payload || :' 'printf "%s\n" "$payload" >> "$BAP_TEST_ROOT/stop.inputs"' \
   'case "$payload" in *SessionEnd*) echo "close reminder" ;; *) echo "in-progress reminder" ;; esac' \
   >> "$T/ws/.claude/bd-stop-hook.sh"
+printf '%s\n' 'IFS= read -r payload || :' 'printf "%s\n" "$payload" >> "$BAP_TEST_ROOT/cue.inputs"' \
+  'printf "%s\n" "${BEADS_ACTOR:-none}" >> "$BAP_TEST_ROOT/cue.actors"' \
+  'case "$payload" in' \
+  '  *CUEFAIL*) exit 3 ;;' \
+  '  *UserPromptSubmit*ws-7*) echo "Related to ws-7" ;;' \
+  '  *CUEME*PreToolUse*) echo '\''{"hookSpecificOutput":{"additionalContext":"MEMORY pre"}}'\'' ;;' \
+  '  *--claim*PostToolUse*) echo '\''{"hookSpecificOutput":{"additionalContext":"RELATED post"}}'\'' ;;' \
+  'esac' >> "$T/ws/.claude/bd-cue-hook.sh"
 chmod +x "$T/ws/.claude/"*.sh
+git -C "$T/ws" init -q; git -C "$T/ws" config user.name 'Test User'
 BAP_TEST_ROOT="$T/ws" node --input-type=module - "$T/ws/.pi/extensions/beads-pipeline.ts" "$T/ws" <<'JS' || exit 1
 import assert from 'node:assert/strict';
 import { existsSync, renameSync } from 'node:fs';
@@ -44,7 +53,9 @@ import { resolve } from 'node:path';
 const file = resolve(process.argv[2]), root = resolve(process.argv[3]);
 const { default: factory } = await import(pathToFileURL(file).href);
 const handlers = new Map(), notices = [];
-const pi = { on(name, fn) { handlers.set(name, fn); return () => handlers.delete(name); } };
+const sent = [];
+const pi = { on(name, fn) { handlers.set(name, fn); return () => handlers.delete(name); },
+  sendMessage(message, options) { sent.push({ message, options }); } };
 factory(pi);
 const ctx = { cwd: root, hasUI: true, ui: { notify(s, level) { notices.push({ text: s, level }); } },
   sessionManager: { getSessionId: () => 'test-session' } };
@@ -128,6 +139,51 @@ renameSync(`${root}/.claude/prime.hidden`, `${root}/.claude/bd-prime-hook.sh`);
 await fire('session_before_compact', { reason: 'manual' });
 const restored = prompt(); await fire('before_agent_start', restored);
 assert.match(restored.systemPromptOptions.sections.beads_pipeline, /PRIMED 3/);
+// ── session actor: one name per session, from the random end of Pi's time-ordered ids
+const as = (id) => ({ ...ctx, sessionManager: { getSessionId: () => id } });
+const A = '01a2d29f-878d-733b-8063-be262a98e4db', B = '01a2d29f-9000-7aaa-8063-be2611112222';
+process.env.BEADS_ACTOR = 'Someone/claude/deadbeef';
+await fire('session_start', { reason: 'startup' }, as(A));
+assert.equal(process.env.BEADS_ACTOR, 'Test User/pi/2a98e4db', 'replaces the name of the session that started Pi');
+await fire('session_start', { reason: 'new' }, as(B));
+assert.equal(process.env.BEADS_ACTOR, 'Test User/pi/11112222', 'sessions begun in the same minute differ');
+await fire('session_start', { reason: 'resume' }, as(A));
+assert.equal(process.env.BEADS_ACTOR, 'Test User/pi/2a98e4db', 'a resumed session keeps its name');
+process.env.BD_PRIME_SESSION_ACTOR = '0'; process.env.BEADS_ACTOR = 'mine';
+await fire('session_start', { reason: 'startup' }, as(B));
+assert.equal(process.env.BEADS_ACTOR, 'mine', 'the opt-out leaves it alone');
+delete process.env.BD_PRIME_SESSION_ACTOR;
+await fire('session_start', { reason: 'startup' });
+
+// ── cues
+const lines = (name) => readFileSync(`${root}/${name}`, 'utf8').trim().split('\n');
+const body = [{ type: 'text', text: 'out' }];
+const result = (toolName, input, extra = {}) => fire('tool_result', { toolName, input, content: body, isError: false, ...extra });
+const ask = (text) => fire('before_agent_start', { ...prompt(), prompt: text });
+assert.match((await ask('look at ws-7')).message.content, /Related to ws-7/);
+assert.equal(await ask('hello'), undefined, 'nothing related: no message');
+assert.deepEqual(await result('bash', { command: 'CUEME' }), { content: [...body, { type: 'text', text: 'MEMORY pre' }] });
+assert.equal(lines('cue.actors').at(-1), process.env.BEADS_ACTOR, 'the scripts run under the session actor');
+assert.equal(JSON.parse(lines('cue.inputs').at(-1)).session_id, 'pi-test-session');
+assert.equal(await result('bash', { command: 'echo plain' }), undefined, 'no cue: the result is untouched');
+assert.match((await result('bash', { command: 'cairn update ws-7 --claim' })).content.at(-1).text, /RELATED post/);
+const posted = JSON.parse(lines('cue.inputs').at(-1));
+assert.equal(posted.hook_event_name, 'PostToolUse'); assert.equal(posted.tool_response, 'out');
+for (const [tool, name] of [['edit', 'Edit'], ['write', 'Write']]) {
+  assert.match((await result(tool, { path: 'src/CUEME.py' })).content.at(-1).text, /MEMORY pre/);
+  const given = JSON.parse(lines('cue.inputs').at(-1));
+  assert.equal(given.tool_name, name); assert.equal(given.tool_input.file_path, resolve(root, 'src/CUEME.py'));
+}
+assert.deepEqual((await result('bash', { command: 'CUEME' }, { structuredContent: { a: 1 } })).structuredContent, { a: 1 });
+assert.equal(await result('bash', { command: 'CUEME' }, { parentToolCallId: 'p1' }), undefined, 'a nested result is left for its caller');
+assert.equal(sent.length, 1); assert.equal(sent[0].message.content, 'MEMORY pre'); assert.equal(sent[0].options.deliverAs, 'steer');
+const ran = calls('cue');
+assert.equal(await result('read', { path: 'CUEME' }), undefined);
+assert.equal(await fire('tool_result', { toolName: 'bash', input: { command: 'CUEME' }, content: body }, foreign), undefined);
+assert.equal(calls('cue'), ran, 'other tools and other projects do not run the script');
+const quiet = notices.length;
+assert.equal(await result('bash', { command: 'CUEFAIL' }), undefined); assert.equal(await result('bash', { command: 'CUEFAIL' }), undefined);
+assert.equal(notices.length, quiet + 1, 'a failing cue script is named once and changes nothing');
 console.log('RESULT: Pi event adapter blocks, allows, warns and caches/refreshes as specified');
 JS
 
