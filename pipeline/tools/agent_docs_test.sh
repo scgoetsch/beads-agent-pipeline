@@ -66,6 +66,22 @@ base = sys.argv[3] if len(sys.argv) > 3 and sys.argv[3] else os.getcwd()
 s = open(path, encoding="utf-8", errors="replace").read()
 root = os.getcwd()
 out = []
+# Extensions that make a bare `word.word` a file name. Anything else spelled in letters only is a
+# file name too if some file under the doc's own directory has that extension (looked up once, when
+# first needed); otherwise it is code: `process.exit`, `metadata.type`.
+KNOWN = set('''md markdown txt rst pdf html htm css scss svg png jpg jpeg gif webp ico csv tsv json jsonl json5
+yaml yml toml ini cfg conf env lock xml sql db sqlite log out err sh bash zsh fish ps bat cmd py pyi ipynb js mjs cjs
+jsx ts mts cts tsx vue svelte go rs c h cc cpp hpp java kt swift rb php pl lua r jl ex exs erl hs ml scala clj cs fs
+zig nix tf proto graphql patch diff zip tar gz bz2 xz zst whl so dll dylib exe o a service timer socket'''.split())
+seen = None
+def extensions():
+    global seen
+    if seen is None:
+        seen = set()
+        for _, dirnames, filenames in os.walk(base):
+            dirnames[:] = [d for d in dirnames if d not in ('.git', '.pixi', 'node_modules')]
+            seen.update(n.rsplit('.', 1)[1].lower() for n in filenames if '.' in n[1:])
+    return seen
 for m in re.finditer(r'`([^`\n]+)`', s):
     t = m.group(1).strip()
     if not re.match(r'^[~./A-Za-z0-9_-][A-Za-z0-9_./~-]*$', t):
@@ -89,6 +105,11 @@ for m in re.finditer(r'`([^`\n]+)`', s):
     if '/' not in t and not re.match(r'^[A-Za-z0-9][A-Za-z0-9._-]*\.[A-Za-z0-9]{1,6}$', t):
         continue
     if re.match(allow, t):
+        continue
+    if '...' in t:            # an elided value (`0x0000...0000`), not a path
+        continue
+    ext = t.rsplit('.', 1)[-1]
+    if '/' not in t and ext.isalpha() and ext.lower() not in KNOWN and ext.lower() not in extensions():
         continue
     p = os.path.expanduser(t)
     # Resolve against the doc's own repo FIRST, then the root, because a nested CLAUDE.md
@@ -117,10 +138,12 @@ for m in re.finditer(r'`([^`\n]+)`', s):
     bn = os.path.basename(t.rstrip('/'))
     # os.walk, not `find`: under a native Windows Python the subprocess resolved to another
     # find (System32's), and this fallback then failed every token (Actions windows job, 2026-10-06).
+    # TypeScript imports name the compiled file (`durable-write.js`) of a `.ts` source.
+    bns = [bn] + ([re.sub(r'js$', 'ts', bn)] if re.search(r'\.[cm]?js$', bn) else [])
     hit = False
     for dirpath, dirnames, filenames in os.walk(base):
         dirnames[:] = [d for d in dirnames if d not in ('.git', '.pixi')]
-        if any(bn in n for n in filenames) or any(bn in n for n in dirnames):
+        if any(b in n for b in bns for n in filenames + dirnames):
             hit = True
             break
     if not hit:
@@ -245,6 +268,16 @@ U=$(unresolved "$TMP/probe3.md")
 printf 'See `libmissing%s.so.6`.\n' "$$" > "$TMP/probe4.md"
 if [ -z "$U" ] && [ -n "$(unresolved "$TMP/probe4.md")" ]; then ok "T9c an issue id or a version is not taken for a path"
 else bad "T9c an issue id or a version is not taken for a path" "$U"; fi
+
+# Code names, elided values and the compiled name of a TypeScript source are not missing files;
+# a bare file name with a usual extension, or with one this tree uses, still is.
+mkdir -p "$TMP/nest/src"; : > "$TMP/nest/src/durable-write.ts"; : > "$TMP/nest/src/a.zqx"
+printf 'Use `process.exit`, `brain.add`, `cfg.brain.path`, `0x0000...0000`, `durable-write.js`.\n' > "$TMP/nest/ok.md"
+printf 'See `gone%s.ts`, `gone%s.js`, `gone%s.zqx`, `gone%s.q5`.\n' "$$" "$$" "$$" "$$" > "$TMP/nest/gone.md"
+U=$(unresolved "$TMP/nest/ok.md" "$TMP/nest")
+N=$(unresolved "$TMP/nest/gone.md" "$TMP/nest" | grep -c "^gone$$\.")
+if [ -z "$U" ] && [ "$N" -eq 4 ]; then ok "T9d code names are not taken for paths, missing files still are"
+else bad "T9d code names are not taken for paths, missing files still are" "reported: $U; missing files found: $N of 4"; fi
 
 echo "======================"
 [ -z "$NESTED_SKIP" ] || echo "not checked (NESTED_SKIP): $NESTED_SKIP"
